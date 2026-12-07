@@ -1,0 +1,123 @@
+# credit-xai-mlops — Prédiction explicable du risque de défaut de crédit
+
+Mini-projet du module **MLOps et Cloud computing** (Pr. El Qadi, ENSAM Rabat, filière INDIA, S5 2026/2027).
+Sujet complet : `Mini-projet Prédiction explicable du risque de défaut de crédit.pdf`.
+
+## Sujet en bref
+
+Système de prédiction du risque de défaut sur données tabulaires qui couvre les **trois piliers de l'XAI** :
+explicabilité **globale**, explicabilité **locale**, **surveillance de la dérive des explications**, plus une
+ouverture **XAI + GenAI**.
+
+- Chaque version de modèle consigne automatiquement ses explications lors de l'enregistrement MLflow.
+- L'API renvoie la prédiction **et** les principaux facteurs contributifs (top-3 SHAP).
+- On surveille si la distribution des explications (valeurs SHAP) dérive en production.
+
+Chaîne : Données → Entraînement + SHAP → MLflow Tracking/Registry → FastAPI → Monitoring des explications.
+
+Stack imposée/suggérée : XGBoost (ou LightGBM), SHAP TreeExplainer, MLflow (`mlflow.shap`), FastAPI,
+Evidently / PSI personnalisé.
+
+## Grille d'évaluation
+
+| Dimension | Poids | Points observés |
+|---|---|---|
+| Complétude des fonctionnalités XAI | 25 % | SHAP global + local fonctionnels, API qui renvoie les explications |
+| **Intégration MLOps** | **35 %** | Log des SHAP dans MLflow, explainer consigné avec le modèle, monitoring de dérive |
+| Qualité du code et du dépôt | 20 % | Structure claire, tests, workflow CI |
+| Rapport et démonstration | 20 % | Interprétation des explications, justification des choix de conception |
+
+→ Priorité : l'intégration MLOps (explainer + artefacts SHAP dans MLflow, dérive SHAP) pèse le plus.
+
+## Livrables attendus
+
+Dépôt GitHub (code, notebooks, `requirements.txt`, `Dockerfile`) · `train.py` · `app.py` · `monitoring/`
+(PSI + exemple de rapport Evidently) · `tests/` · `.github/workflows/ci.yml` (lint + tests + validation des
+explications) · **Rapport** (top features globales, exemple d'explication locale, résultats de dérive) ·
+**README** (démarrage en 3 commandes, description de l'API, captures d'écran).
+
+## Contraintes d'environnement
+
+- Windows, Python 3.11 (`C:\Users\PC\AppData\Local\Programs\Python\Python311`), venv `.venv`.
+- **Pas de Docker en local** (disque limité) : le `Dockerfile` est écrit mais construit seulement en CI.
+- MLflow avec backend **SQLite** (`sqlite:///mlflow.db`), artefacts en local ; aucun serveur obligatoire
+  (`mlflow ui --backend-store-uri sqlite:///mlflow.db` pour visualiser).
+- Données : German Credit via `sklearn.datasets.fetch_openml("credit-g", as_frame=True)`, cache dans `data/`.
+- Ignorés par git : `.venv/`, `mlruns/`, `mlartifacts/`, `*.db`, `data/`.
+
+## Plan de travail
+
+1. **train.py** — XGBoost + SHAP TreeExplainer ; log MLflow du modèle **et** de l'explainer
+   (`mlflow.shap.log_explainer`), du summary plot, de l'importance SHAP moyenne (|SHAP| moyen par variable),
+   d'une **distribution SHAP de référence** pour le monitoring ; enregistrement au registre + alias `champion`.
+2. **app.py** — FastAPI : `/predict` → probabilité de défaut, décision, top-3 SHAP ; `/health` ;
+   journalisation de chaque prédiction et de ses SHAP.
+3. **monitoring/** — PSI sur les valeurs SHAP (et sur les entrées), simulation d'un lot normal et d'un lot
+   avec dérive, rapport Evidently HTML.
+4. **tests/** — additivité SHAP (base + somme = marge du modèle), top-3 trié et stable, PSI ≈ 0 sans dérive
+   et > 0,25 avec dérive, schéma de l'API.
+5. **.github/workflows/ci.yml** — ruff + pytest + validation des explications.
+6. **Dockerfile**, **requirements.txt**, **README** (démarrage en 3 commandes).
+7. **Bonus XAI + GenAI** — `/explain/text` : un LLM reformule le top-3 SHAP en phrase claire, avec un texte
+   de secours sans LLM (gabarit déterministe) si le LLM est indisponible.
+8. Rapport + captures d'écran.
+
+## Structure du dépôt
+
+```
+train.py, app.py            # points d'entrée exigés par le sujet
+credit_xai/                 # code partagé : config, data, features, explain, drift, narrator
+monitoring/                 # simulate.py, psi_report.py, evidently_report.py, reports/
+tests/                      # test_shap.py, test_drift.py, test_api.py
+notebooks/, report/         # EDA/SHAP, rapport + captures
+.github/workflows/ci.yml, Dockerfile, requirements*.txt, pyproject.toml (ruff + pytest)
+```
+
+## Décisions (validées)
+
+### Données, modèle, seuil
+- Cible : probabilité de défaut = P(`bad`). Split stratifié train / validation / test, graine fixée.
+- Encodage : `OrdinalEncoder` (inconnues → -1), **une colonne par variable d'origine** → 20 valeurs SHAP
+  lisibles, top-3 et PSI par variable directs. Pipeline sklearn `encodeur + XGBClassifier`.
+- **Pas de `scale_pos_weight`** (fausserait les probabilités renvoyées par l'API). Le déséquilibre (70/30) est
+  géré par le **seuil de décision** issu de la matrice de coût du German Credit (FN = 5 × FP) :
+  seuil théorique 1/(1+5) ≈ 0,167, confirmé/ajusté en minimisant le coût sur la **validation** ;
+  le seuil retenu est logué (param + tag du modèle).
+- **Calibration** vérifiée et loguée : Brier score + courbe de fiabilité (artefact PNG), avec AUC, coût.
+
+### SHAP et MLflow
+- MLflow 3.x figé (repli 2.22.x si `mlflow.shap` pose problème), backend `sqlite:///mlflow.db`, sans serveur.
+- SHAP calculé avec `TreeExplainer` (pas `mlflow.shap.log_explanation`, basé sur KernelExplainer).
+- Additivité : `expected_value + Σ shap = predict(output_margin=True)` (log-odds), tolérance 1e-4.
+- Logué dans le run : modèle (pipeline), explainer (`mlflow.shap.log_explainer`), `shap_summary.png`,
+  `shap_importance.csv` + métriques `shap_mean_abs_<feature>`, `shap_reference.parquet` (SHAP du train)
+  et entrées de référence pour le monitoring.
+- Registre `credit-risk`, alias `champion`. Modèle et explainer sont liés à la **même version** :
+  tag `model_version` (et `run_id`) écrit sur la version enregistrée et sur l'explainer.
+
+### API
+- Charge modèle **et** explainer de la même version du registre (`@champion`) et **vérifie la
+  correspondance** (tag `model_version` / `run_id`) ; refuse de démarrer sinon.
+- `/health` affiche statut, version du modèle, version de l'explainer, seuil.
+- `/predict` → probabilité, décision, top-3 SHAP (triés par |SHAP| décroissant, départage stable par nom).
+- Journalisation JSONL `logs/predictions.jsonl` (entrées, proba, SHAP, version, horodatage).
+
+### Monitoring
+- PSI : 10 bins par quantiles de la référence, epsilon 1e-6 ; catégorielles → fréquences par modalité.
+  Seuils : < 0,1 stable · 0,1–0,25 modéré · > 0,25 dérive significative.
+- PSI calculé sur les **entrées** et sur les **valeurs SHAP** par variable.
+- **Stabilité du classement global** : corrélation de Spearman entre mean|SHAP| de référence et du lot.
+- `monitoring/simulate.py`, trois scénarios :
+  1. `normal` : aucune alerte (PSI < 0,1 attendu, Spearman élevé) ;
+  2. `drift_important` : dérive d'une variable importante → PSI entrée **et** PSI SHAP élevés ;
+  3. `drift_unimportant` : dérive d'une variable peu importante → PSI entrée élevé, PSI SHAP faible
+     (montre que la dérive des entrées n'implique pas une dérive des explications).
+- Rapport Evidently HTML (API récente `from evidently import Report`), référence vs courant.
+
+### Bonus XAI + GenAI
+- `/explain/text` : **Ollama local** ; détecte les modèles disponibles (`/api/tags`), sinon `llama3.2`.
+- Texte de secours déterministe (gabarit) si Ollama absent ou en erreur. **La CI n'utilise que le secours.**
+
+### CI / Docker
+- CI : install → `train.py` → ruff → pytest (dont validation des explications) → `docker build`.
+- Image : `MODEL_URI` (défaut `models:/credit-risk@champion`), `mlflow.db` + artefacts montés en volume.

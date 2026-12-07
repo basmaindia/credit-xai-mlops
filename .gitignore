@@ -1,0 +1,23 @@
+# Environnement
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.env
+
+# MLflow (backend SQLite + artefacts locaux)
+mlruns/
+mlartifacts/
+*.db
+
+# Données (téléchargées via fetch_openml) et sorties générées
+data/
+monitoring/reports/*.html
+logs/
+
+# IDE / OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
