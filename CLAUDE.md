@@ -89,15 +89,32 @@ notebooks/, report/         # EDA/SHAP, rapport + captures
 - MLflow 3.x figé (repli 2.22.x si `mlflow.shap` pose problème), backend `sqlite:///mlflow.db`, sans serveur.
 - SHAP calculé avec `TreeExplainer` (pas `mlflow.shap.log_explanation`, basé sur KernelExplainer).
 - Additivité : `expected_value + Σ shap = predict(output_margin=True)` (log-odds), tolérance 1e-4.
-- Logué dans le run : modèle (pipeline), explainer (`mlflow.shap.log_explainer`), `shap_summary.png`,
-  `shap_importance.csv` + métriques `shap_mean_abs_<feature>`, `shap_reference.parquet` (SHAP du train)
-  et entrées de référence pour le monitoring.
-- Registre `credit-risk`, alias `champion`. Modèle et explainer sont liés à la **même version** :
-  tag `model_version` (et `run_id`) écrit sur la version enregistrée et sur l'explainer.
+- **Source de vérité = UN SEUL modèle pyfunc enregistré `credit-risk`** (models-from-code,
+  `credit_xai/serving_model.py`) qui embarque le pipeline (encodeur + XGBoost) **et** le TreeExplainer
+  (cloudpickle) + `config.json` (seuil, colonnes). Son `predict` renvoie probabilité, décision au seuil,
+  valeurs SHAP, valeur de base et top-3. Modèle et explainer sont **liés par construction** ;
+  l'API charge un seul URI : `models:/credit-risk@champion`.
+- Dans le même run, pour visibilité/traçabilité (non chargés par l'API) : pipeline sklearn
+  (`mlflow.sklearn.log_model`, `skops_trusted_types=[types xgboost]`, MLflow 3.18 sérialise via skops)
+  et `mlflow.shap.log_explainer`.
+- Logué aussi : `shap_summary.png`, `shap_importance.csv` + métriques `shap_mean_abs_<feature>`,
+  `shap_reference.parquet` (SHAP du train) et entrées de référence pour le monitoring.
+- Registre `credit-risk`, alias `champion`, tags de version (`model_version`, `run_id`, seuil, versions libs).
+- Test CI **obligatoire** : recharger le pyfunc depuis le registre, vérifier additivité et égalité des
+  SHAP avec l'explainer d'origine.
+
+### ⚠ Bug SHAP documenté (à citer dans le rapport)
+- shap **0.50.0 et 0.51.0** : `TreeExplainer.save()` puis `shap.Explainer.load()` échoue avec
+  `ValueError: Unsupported encoder type found: None` (même sans MLflow) → `mlflow.shap.load_explainer`
+  est inutilisable. shap ≤ 0.49 est incompatible avec XGBoost 3.x
+  (`ValueError: could not convert string to float: '[5.05E-1]'` à la création du TreeExplainer).
+- cloudpickle fonctionne → explainer embarqué dans le pyfunc. `log_explainer` gardé pour visibilité,
+  test `xfail(strict=True)` qui documente le bug (il échouera, donc alertera, quand SHAP sera corrigé).
+- Preuves du diagnostic : `scripts/checks/` (smoke_mlflow_shap.py, shap_roundtrip.py, pyfunc_explainer.py).
 
 ### API
-- Charge modèle **et** explainer de la même version du registre (`@champion`) et **vérifie la
-  correspondance** (tag `model_version` / `run_id`) ; refuse de démarrer sinon.
+- Charge le pyfunc unique `models:/credit-risk@champion` (modèle + explainer de la même version par
+  construction) et lit la version/`run_id` dans le registre.
 - `/health` affiche statut, version du modèle, version de l'explainer, seuil.
 - `/predict` → probabilité, décision, top-3 SHAP (triés par |SHAP| décroissant, départage stable par nom).
 - Journalisation JSONL `logs/predictions.jsonl` (entrées, proba, SHAP, version, horodatage).
