@@ -116,8 +116,12 @@ class PredictionResponse(BaseModel):
 
 class ExplanationResponse(PredictionResponse):
     text: str
-    source: Literal["llm", "fallback"]
+    source: Literal["llm", "fallback", "fallback_fidelity"] = Field(
+        description="llm : texte généré et fidèle ; fallback : LLM indisponible/lent/en erreur ; "
+        "fallback_fidelity : texte LLM rejeté (facteur oublié ou sens erroné)"
+    )
     llm_model: str | None = None
+    fidelity: dict | None = Field(default=None, description="Contrôle de fidélité du texte LLM (si généré)")
 
 
 class HealthResponse(BaseModel):

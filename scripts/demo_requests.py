@@ -32,7 +32,7 @@ def dossiers(url: str) -> None:
     # un mauvais payeur réel et un bon payeur réel du jeu de test (premiers de chaque classe)
     for label, i in (("défaut réel (bad)", int(np.argmax(y == 1))), ("bon payeur réel (good)", int(np.argmax(y == 0)))):
         t0 = time.perf_counter()
-        r = httpx.post(f"{url}/explain/text", json=apps[i], timeout=30)
+        r = httpx.post(f"{url}/explain/text", json=apps[i], timeout=120)
         r.raise_for_status()
         b = r.json()
         print(f"\n=== Dossier test #{i} — {label} — {(time.perf_counter() - t0) * 1000:.0f} ms")
@@ -41,6 +41,7 @@ def dossiers(url: str) -> None:
               f"| base {b['base_value']:.3f} | v{b['model_version']} run {b['run_id'][:8]}")
         for f in b["top3"]:
             print(f"  {f['feature']:<22} = {f['value']!s:<32} {f['contribution']:+.3f}  {f['effect']}")
+        print(f"Fidélité : {b.get('fidelity')}")
         print(f"Texte [{b['source']}{' / ' + b['llm_model'] if b['llm_model'] else ''}] : {b['text']}")
 
 

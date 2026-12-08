@@ -2,7 +2,7 @@
 
 Lancement : uvicorn app:app --port 8000   (documentation interactive : http://localhost:8000/docs)
 Variables d'environnement : MODEL_URI (défaut models:/credit-risk@champion), MLFLOW_TRACKING_URI,
-PREDICTION_LOG (défaut logs/predictions.jsonl), LLM_ENABLED, OLLAMA_URL, OLLAMA_MODEL, OLLAMA_TIMEOUT.
+PREDICTION_LOG (défaut logs/predictions.jsonl), LLM_ENABLED, LLM_TIMEOUT_S (défaut 8), OLLAMA_URL, OLLAMA_MODEL.
 """
 from __future__ import annotations
 
@@ -19,7 +19,6 @@ from credit_xai.narrator import OllamaNarrator
 from credit_xai.schema import CreditApplication, ExplanationResponse, HealthResponse, PredictionResponse
 from credit_xai.service import CreditRiskService, PredictionLogger
 
-os.environ.setdefault("MLFLOW_DISABLE_AGENT_HINT", "1")
 warnings.filterwarnings("ignore", category=FutureWarning)
 log = logging.getLogger("uvicorn.error")
 
@@ -59,25 +58,29 @@ def create_app(
         response.headers["X-Process-Time-ms"] = f"{(time.perf_counter() - start) * 1000:.2f}"
         return response
 
-    def _predict(request: Request, application: CreditApplication, endpoint: str) -> dict:
+    @app.post("/predict", response_model=PredictionResponse)
+    def predict(application: CreditApplication, request: Request) -> dict:
+        """Probabilité de défaut, décision au seuil de coût, top-3 SHAP et SHAP complets."""
         start = time.perf_counter()
         data = application.model_dump()
         pred = request.app.state.service.predict(data)
         latency = (time.perf_counter() - start) * 1000
-        request.app.state.logger.log(CreditRiskService.log_record(data, pred, endpoint, latency))
+        request.app.state.logger.log(CreditRiskService.log_record(data, pred, "predict", latency))
         return pred
-
-    @app.post("/predict", response_model=PredictionResponse)
-    def predict(application: CreditApplication, request: Request) -> dict:
-        """Probabilité de défaut, décision au seuil de coût, top-3 SHAP et SHAP complets."""
-        return _predict(request, application, "predict")
 
     @app.post("/explain/text", response_model=ExplanationResponse)
     def explain_text(application: CreditApplication, request: Request) -> dict:
-        """Comme /predict, plus une phrase en français (LLM Ollama ou texte de secours déterministe)."""
-        pred = _predict(request, application, "explain/text")
-        text, source, model = request.app.state.narrator.narrate(pred)
-        return {**pred, "text": text, "source": source, "llm_model": model}
+        """Comme /predict, plus une phrase en français (LLM Ollama contrôlé, ou texte de secours déterministe)."""
+        start = time.perf_counter()
+        data = application.model_dump()
+        pred = request.app.state.service.predict(data)
+        narration = request.app.state.narrator.narrate(pred)
+        latency = (time.perf_counter() - start) * 1000
+        record = CreditRiskService.log_record(data, pred, "explain/text", latency)
+        record["narration"] = narration.as_log()
+        request.app.state.logger.log(record)
+        return {**pred, "text": narration.text, "source": narration.source, "llm_model": narration.llm_model,
+                "fidelity": narration.fidelity}
 
     @app.get("/health", response_model=HealthResponse)
     def health(request: Request) -> dict:

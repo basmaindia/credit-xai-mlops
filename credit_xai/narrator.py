@@ -2,15 +2,19 @@
 
 Le LLM ne reçoit que la décision, la probabilité et le top-3 SHAP : il reformule, il ne décide rien.
 Si Ollama est désactivé, absent, lent (timeout court) ou renvoie une réponse inexploitable, on renvoie un texte
-de secours déterministe construit à partir des mêmes éléments.
+de secours déterministe construit à partir des mêmes éléments. Un texte LLM qui ne cite pas les 3 facteurs
+avec le bon sens (contrôle de fidélité) est aussi remplacé par le secours (source « fallback_fidelity »).
 """
 from __future__ import annotations
 
 import os
+import threading
 import time
+from dataclasses import dataclass
 
 import httpx
 
+from credit_xai.fidelity import check_fidelity
 from credit_xai.schema import FEATURE_LABELS
 
 DEFAULT_MODEL = "llama3.2"
@@ -57,6 +61,18 @@ def build_prompt(pred: dict) -> str:
     )
 
 
+@dataclass
+class Narration:
+    text: str
+    source: str  # "llm" | "fallback" | "fallback_fidelity"
+    llm_model: str | None = None
+    fidelity: dict | None = None  # résultat du contrôle si un texte LLM a été généré
+    reason: str | None = None  # cause du secours
+
+    def as_log(self) -> dict:
+        return {"source": self.source, "llm_model": self.llm_model, "fidelity": self.fidelity, "reason": self.reason}
+
+
 class OllamaNarrator:
     def __init__(
         self,
@@ -65,11 +81,16 @@ class OllamaNarrator:
         timeout: float | None = None,
         enabled: bool | None = None,
     ) -> None:
-        self.url = (url or os.getenv("OLLAMA_URL", "http://localhost:11434")).rstrip("/")
+        # 127.0.0.1 : sous Windows, « localhost » essaie d'abord IPv6 (::1) → ~2 s de plus par appel
+        self.url = (url or os.getenv("OLLAMA_URL", "http://127.0.0.1:11434")).rstrip("/")
         self.preferred = model or os.getenv("OLLAMA_MODEL")
-        self.timeout = timeout if timeout is not None else float(os.getenv("OLLAMA_TIMEOUT", "8"))
+        # LLM_TIMEOUT_S : 8 s par défaut (CI, prod) ; 60 s pour la démo sur CPU (scripts/demo_llm.ps1)
+        self.timeout = timeout if timeout is not None else float(os.getenv("LLM_TIMEOUT_S", "8"))
         self.enabled = enabled if enabled is not None else os.getenv("LLM_ENABLED", "1") not in {"0", "false", "no"}
         self._cache: tuple[float, list[str] | None] | None = None
+        self._lock = threading.Lock()
+        self.stats = {"requests": 0, "llm_generated": 0, "fidelity_passed": 0, "fidelity_failed": 0,
+                      "fallback_unavailable": 0, "fallback_error": 0}
 
     # --- détection
     def available_models(self, ttl: float = 30.0) -> list[str] | None:
@@ -98,6 +119,11 @@ class OllamaNarrator:
                 return m
         return models[0] if models else DEFAULT_MODEL
 
+    def fidelity_rate(self) -> float | None:
+        """Part des textes LLM générés qui passent le contrôle de fidélité (None si aucun)."""
+        n = self.stats["fidelity_passed"] + self.stats["fidelity_failed"]
+        return self.stats["fidelity_passed"] / n if n else None
+
     def status(self) -> dict:
         models = self.available_models()
         return {
@@ -106,30 +132,51 @@ class OllamaNarrator:
             "url": self.url,
             "model": self.choose_model(models) if models is not None else None,
             "installed_models": models or [],
+            "timeout_s": self.timeout,
+            "stats": dict(self.stats),
+            "fidelity_rate": self.fidelity_rate(),
         }
 
     # --- génération
-    def narrate(self, pred: dict) -> tuple[str, str, str | None]:
-        """Renvoie (texte, source 'llm' | 'fallback', modèle utilisé)."""
+    def _generate(self, prompt: str, model: str) -> str:
+        r = httpx.post(
+            f"{self.url}/api/generate",
+            json={
+                "model": model,
+                "prompt": prompt,
+                "stream": False,
+                "keep_alive": "30m",  # garde le modèle en mémoire entre deux demandes
+                "options": {"temperature": 0.2, "num_predict": 120},
+            },
+            timeout=httpx.Timeout(self.timeout, connect=1.0),
+        )
+        r.raise_for_status()
+        return " ".join(r.json().get("response", "").split()).strip("«»\"' ")
+
+    def _count(self, key: str) -> None:
+        with self._lock:
+            self.stats[key] += 1
+
+    def narrate(self, pred: dict) -> Narration:
+        """Texte LLM s'il est disponible, à l'heure et fidèle au top-3 ; sinon texte de secours."""
+        self._count("requests")
         models = self.available_models()
         if models is None:
-            return fallback_text(pred), "fallback", None
+            self._count("fallback_unavailable")
+            return Narration(fallback_text(pred), "fallback", reason="llm_indisponible")
         model = self.choose_model(models)
         try:
-            r = httpx.post(
-                f"{self.url}/api/generate",
-                json={
-                    "model": model,
-                    "prompt": build_prompt(pred),
-                    "stream": False,
-                    "options": {"temperature": 0.2, "num_predict": 120},
-                },
-                timeout=httpx.Timeout(self.timeout, connect=1.0),
-            )
-            r.raise_for_status()
-            text = " ".join(r.json().get("response", "").split()).strip("«»\"' ")
-        except (httpx.HTTPError, ValueError):
-            return fallback_text(pred), "fallback", None
+            text = self._generate(build_prompt(pred), model)
+        except (httpx.HTTPError, ValueError) as exc:
+            self._count("fallback_error")
+            return Narration(fallback_text(pred), "fallback", reason=f"erreur_llm:{type(exc).__name__}")
         if not 20 <= len(text) <= 1000:
-            return fallback_text(pred), "fallback", None
-        return text, "llm", model
+            self._count("fallback_error")
+            return Narration(fallback_text(pred), "fallback", reason="reponse_vide_ou_trop_longue")
+        self._count("llm_generated")
+        fidelity = check_fidelity(text, pred["top3"])
+        if not fidelity.ok:
+            self._count("fidelity_failed")
+            return Narration(fallback_text(pred), "fallback_fidelity", model, fidelity.as_dict(), "fidelite")
+        self._count("fidelity_passed")
+        return Narration(text, "llm", model, fidelity.as_dict())

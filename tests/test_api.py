@@ -6,32 +6,11 @@ import typing
 
 import numpy as np
 import pytest
-from fastapi.testclient import TestClient
 
-from credit_xai import config
 from credit_xai.data import FEATURES, SENSITIVE
 from credit_xai.narrator import OllamaNarrator, fallback_text
 from credit_xai.pyfunc_model import logit
 from credit_xai.schema import EXAMPLE_APPLICATION, CreditApplication
-
-
-@pytest.fixture(scope="module")
-def log_path(tmp_path_factory):
-    return tmp_path_factory.mktemp("logs") / "predictions.jsonl"
-
-
-@pytest.fixture(scope="module")
-def client(trained, log_path):
-    from app import create_app
-
-    app = create_app(
-        model_uri=f"models:/{config.MODEL_NAME}@{config.CHAMPION_ALIAS}",
-        tracking_uri=trained["tracking_uri"],
-        log_path=str(log_path),
-        llm_enabled=False,
-    )
-    with TestClient(app) as c:
-        yield c
 
 
 def real_applications(trained, n=5) -> list[dict]:
@@ -143,7 +122,7 @@ def test_explain_text_fallback(client):
     r = client.post("/explain/text", json=EXAMPLE_APPLICATION)
     assert r.status_code == 200
     body = r.json()
-    assert body["source"] == "fallback" and body["llm_model"] is None
+    assert body["source"] == "fallback" and body["llm_model"] is None and body["fidelity"] is None
     assert body["text"] == fallback_text(body)
     assert ("refusée" if body["decision"] == "refus" else "acceptée") in body["text"]
     for f in body["top3"]:
@@ -158,8 +137,9 @@ def test_narrator_falls_back_when_ollama_unreachable():
     n = OllamaNarrator(url="http://127.0.0.1:9", enabled=True, timeout=0.5)
     pred = {"decision": "accord", "probability": 0.05, "threshold": 1 / 6,
             "top3": [{"feature": "duration", "value": 6.0, "contribution": -1.2, "effect": "diminue le risque"}]}
-    text, source, model = n.narrate(pred)
-    assert source == "fallback" and model is None and text == fallback_text(pred)
+    nar = n.narrate(pred)
+    assert nar.source == "fallback" and nar.llm_model is None and nar.text == fallback_text(pred)
+    assert nar.reason == "llm_indisponible"
     assert n.status()["available"] is False
 
 

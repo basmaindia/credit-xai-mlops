@@ -179,10 +179,19 @@ notebooks/, report/         # EDA/SHAP, rapport + captures
 - Le LLM ne reçoit que décision, probabilité, seuil et top-3 (libellés + sens, **sans** contributions chiffrées :
   il recopiait les log-odds) ; consigne « un paragraphe, 2 phrases, aucun autre facteur ».
 - Texte de secours déterministe si Ollama désactivé (`LLM_ENABLED=0`), absent, en erreur, trop lent
-  (`OLLAMA_TIMEOUT`, défaut 8 s) ou réponse vide/trop longue. **La CI n'utilise que le secours.**
-- ⚠ Constat (CPU local, llama3.2 3B ≈ 9 tokens/s) : une explication prend **20–30 s** → avec le timeout de 8 s
-  l'API renvoie toujours le secours. Le chemin LLM fonctionne (vérifié avec un timeout de 90 s), mais le texte
-  oublie parfois le 3ᵉ facteur.
+  (**`LLM_TIMEOUT_S`**, défaut 8 s pour la CI/prod, 60 s pour la démo) ou réponse vide/trop longue
+  → `source="fallback"`. **La CI n'utilise que le secours** (LLM simulé dans les tests).
+- **Contrôle de fidélité** (`credit_xai/fidelity.py`) après génération : les 3 variables du top-3 doivent être
+  citées (libellé, synonyme prévu ou valeur catégorielle) avec le bon sens (1er verbe de sens après la mention
+  dans la phrase, sinon le plus proche avant ; texte normalisé sans accents). Sinon texte de secours et
+  `source="fallback_fidelity"`. Compteurs + **taux de fidélité** dans `/health` (`ollama.stats`,
+  `ollama.fidelity_rate`) ; détail par requête dans le log (`narration.fidelity`).
+- `scripts/demo_llm.ps1` : démarre Ollama, chauffe le modèle (`keep_alive` 30 min), lance l'API avec
+  `LLM_TIMEOUT_S=60`. Fichier en UTF-8 **avec BOM** (Windows PowerShell 5.1).
+- ⚠ Windows : utiliser `127.0.0.1` et non `localhost` pour Ollama (localhost tente IPv6 `::1` d'abord, ~2,3 s
+  perdues par appel → sondes en timeout).
+- Constat démo (CPU local, llama3.2 3B ≈ 9 tokens/s, 08/12/2026) : 26–30 s par explication ; 2 dossiers réels →
+  1 texte fidèle (`llm`), 1 texte qui oublie le montant (`fallback_fidelity`) → taux de fidélité 0,5.
 
 ### CI / Docker
 - CI : install → `train.py` → ruff → pytest (dont validation des explications) → `docker build`.
