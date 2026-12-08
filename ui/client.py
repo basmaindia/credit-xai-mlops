@@ -65,6 +65,46 @@ def factor_rows(top3: list[dict]) -> list[dict]:
     return rows
 
 
+@dataclass(frozen=True)
+class Outcome:
+    """Décision du modèle confrontée à l'issue réelle d'un dossier du jeu de test (positif = défaut)."""
+    code: str     # "VP" | "FP" | "VN" | "FN"
+    label: str    # « vrai positif »…
+    actual: str   # « défaut réel » | « bon payeur réel »
+    correct: bool
+    meaning: str  # conséquence métier, avec la matrice de coût du German Credit
+
+
+_OUTCOMES = {
+    (True, True): ("VP", "vrai positif", "défaut détecté : crédit refusé à un mauvais payeur."),
+    (True, False): ("FP", "faux positif", "crédit refusé à un bon payeur (coût 1 : client perdu)."),
+    (False, False): ("VN", "vrai négatif", "crédit accordé à un bon payeur."),
+    (False, True): ("FN", "faux négatif", "crédit accordé à un futur défaillant (coût 5 : l'erreur la plus chère)."),
+}
+
+
+def outcome(decision: str, actual_default: bool) -> Outcome:
+    """Classe la décision de l'API (`refus` = prédiction positive) selon l'issue réelle du dossier."""
+    if decision not in ("refus", "accord"):
+        raise ValueError(f"Décision inconnue : {decision}")
+    code, label, meaning = _OUTCOMES[(decision == "refus", bool(actual_default))]
+    return Outcome(code=code, label=label, actual="défaut réel" if actual_default else "bon payeur réel",
+                   correct=code in ("VP", "VN"), meaning=meaning)
+
+
+def same_application(values: dict, application: dict) -> bool:
+    """Le formulaire soumis est-il exactement le dossier d'exemple (sinon son issue réelle ne s'applique plus) ?"""
+    if values.keys() != application.keys():
+        return False
+    for k, v in application.items():
+        if isinstance(v, str) or isinstance(values[k], str):
+            if values[k] != v:
+                return False
+        elif abs(float(values[k]) - float(v)) > 1e-9:
+            return False
+    return True
+
+
 class ApiClient:
     def __init__(self, base_url: str, timeout: float = 90.0) -> None:
         self.base_url = base_url.rstrip("/")

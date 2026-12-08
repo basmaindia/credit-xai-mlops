@@ -10,7 +10,16 @@ import pytest
 
 from credit_xai.data import FEATURES, load_credit, split
 from credit_xai.schema import CreditApplication
-from ui.client import RISK_DOWN_COLOR, RISK_UP_COLOR, ApiClient, factor_rows, fields_from_openapi, load_examples
+from ui.client import (
+    RISK_DOWN_COLOR,
+    RISK_UP_COLOR,
+    ApiClient,
+    factor_rows,
+    fields_from_openapi,
+    load_examples,
+    outcome,
+    same_application,
+)
 
 
 @pytest.fixture(scope="module")
@@ -44,6 +53,31 @@ def test_examples_are_valid_test_set_dossiers():
         row = X_test.iloc[e["id"]]
         for k, v in row.items():
             assert e["application"][k] == (v if isinstance(v, str) else pytest.approx(float(v))), k
+        y_test = split(X[FEATURES], y).y_test
+        assert e["actual_default"] == bool(y_test.iloc[e["id"]] == 1), e["id"]  # issue réelle
+        assert e["label"].endswith("défaut réel" if e["actual_default"] else "bon payeur réel")
+
+
+@pytest.mark.parametrize("decision, actual_default, code, label, correct", [
+    ("refus", True, "VP", "vrai positif", True),
+    ("refus", False, "FP", "faux positif", False),
+    ("accord", False, "VN", "vrai négatif", True),
+    ("accord", True, "FN", "faux négatif", False),
+])
+def test_outcome_confusion_cell(decision, actual_default, code, label, correct):
+    o = outcome(decision, actual_default)
+    assert (o.code, o.label, o.correct) == (code, label, correct)
+    assert o.actual == ("défaut réel" if actual_default else "bon payeur réel")
+    with pytest.raises(ValueError):
+        outcome("peut-être", True)
+
+
+def test_same_application_tolerates_widget_types_only():
+    app = load_examples()[0]["application"]
+    widget_values = {k: (float(v) if not isinstance(v, str) else v) for k, v in app.items()}  # number_input
+    assert same_application(widget_values, app)
+    assert not same_application({**widget_values, "duration": app["duration"] + 1}, app)
+    assert not same_application({**widget_values, "housing": "rent" if app["housing"] != "rent" else "own"}, app)
 
 
 def test_factor_rows_colour_by_effect():
@@ -103,3 +137,25 @@ def test_streamlit_app_end_to_end(live_api, monkeypatch):
     assert metrics["Décision"] == ("Refusé" if expected["decision"] == "refus" else "Accordé")
     assert any(expected["text"] == i.value for i in at.info)  # texte du narrateur
     assert any("fallback" in c.value for c in at.caption)  # source affichée (LLM désactivé → secours)
+
+    # issue réelle + badge de la matrice de confusion (#2 : défaut réel, refusé → vrai positif)
+    expected_outcome = outcome(expected["decision"], example["actual_default"])
+    assert "Issue réelle" not in metrics  # affichée à côté de la décision, pas en métrique
+    line = next(m.value for m in at.markdown if "Issue réelle" in m.value)
+    assert "-badge[" in line and expected_outcome.label.capitalize() in line and "**défaut réel**" in line
+
+    # dossier modifié → ce n'est plus le dossier #2 : issue réelle inconnue, pas de badge
+    duration = next(n for n in at.number_input if n.label == "Durée du crédit (mois)")
+    duration.set_value(duration.value + 6)
+    at.button[0].click().run()
+    assert not at.exception
+    line = next(m.value for m in at.markdown if "Issue réelle" in m.value)
+    assert "inconnue" in line and not any("-badge[" in m.value for m in at.markdown)
+
+
+def test_examples_cover_the_four_confusion_cells(live_api):
+    """Les exemples montrent les 4 cas (VP, FP, VN, FN) avec le champion versionné servi par l'API."""
+    client = ApiClient(live_api)
+    codes = {outcome(client.predict(e["application"], with_text=False)["decision"], e["actual_default"]).code
+             for e in load_examples()}
+    assert codes == {"VP", "FP", "VN", "FN"}

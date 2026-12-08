@@ -28,9 +28,13 @@ from ui.client import (  # noqa: E402
     factor_rows,
     fields_from_openapi,
     load_examples,
+    outcome,
+    same_application,
 )
 
 DEFAULT_API_URL = os.getenv("CREDIT_API_URL", "http://127.0.0.1:8000")
+# couleur du badge : juste → vert ; faux positif (client perdu, coût 1) → orange ; faux négatif (coût 5) → rouge
+OUTCOME_COLORS = {"VP": "green", "VN": "green", "FP": "orange", "FN": "red"}
 
 st.set_page_config(page_title="Risque de défaut — démo XAI", layout="wide")
 
@@ -59,8 +63,13 @@ def factor_chart(top3: list[dict]) -> alt.Chart:
                       legend=alt.Legend(orient="bottom"))
     y = alt.Y("facteur:N", sort=list(data.sort_values("rang")["facteur"]), title=None,  # rang 1 en haut
               axis=alt.Axis(labelLimit=320, labelFontSize=13))
+    # marge de 20 % de chaque côté utilisé : les valeurs écrites au bout des barres ne mordent pas sur les libellés
+    lo, hi = min(0.0, data["contribution"].min()), max(0.0, data["contribution"].max())
+    pad = 0.2 * (hi - lo)
+    x_domain = [lo - pad if lo < 0 else 0.0, hi + pad if hi > 0 else 0.0]
     bars = alt.Chart(data).mark_bar(cornerRadiusEnd=4, height=26).encode(
-        x=alt.X("contribution:Q", title="Contribution SHAP (log-odds de défaut)"),
+        x=alt.X("contribution:Q", title="Contribution SHAP (log-odds de défaut)",
+                scale=alt.Scale(domain=x_domain, nice=False)),
         y=y, color=color,
         tooltip=[alt.Tooltip("facteur:N"), alt.Tooltip("contribution:Q", format="+.3f"), alt.Tooltip("sens:N")],
     )
@@ -132,7 +141,20 @@ c1.metric("Probabilité de défaut", f"{result['probability']:.1%}")
 c2.metric("Seuil de décision", f"{result['threshold']:.3f}",
           help="Seuil de coût du German Credit : refuser à tort coûte 1, accorder à un mauvais payeur coûte 5 "
                "→ 1 / (1 + 5) ≈ 0,167.")
-c3.metric("Décision", "Refusé" if refused else "Accordé")
+with c3:
+    st.metric("Décision", "Refusé" if refused else "Accordé")
+    # Issue réelle : connue seulement pour un dossier d'exemple soumis tel quel (champ modifié → nouveau dossier).
+    if same_application(values, example["application"]):
+        o = outcome(result["decision"], example["actual_default"])
+        icon = ":material/check_circle:" if o.correct else ":material/error:"
+        st.markdown(f":{OUTCOME_COLORS[o.code]}-badge[{icon} {o.label.capitalize()}] Issue réelle : **{o.actual}**",
+                    help=f"Dossier #{example['id']} du jeu de test ({o.code}, positif = défaut) : {o.meaning}")
+    else:
+        o = None
+        st.markdown("Issue réelle : inconnue (dossier modifié)",
+                    help="Un champ a été modifié : ce n'est plus un dossier du jeu de test.")
+if o is not None:
+    st.caption(f"{o.label.capitalize()} ({o.code}, positif = défaut) : {o.meaning}")
 if refused:
     st.error(f"Crédit refusé : {result['probability']:.1%} ≥ seuil {result['threshold']:.1%}.")
 else:

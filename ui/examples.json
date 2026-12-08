@@ -1,9 +1,10 @@
 {
-  "source": "jeu de test German Credit (split stratifié 60/20/20, graine 42), lignes par position",
+  "source": "jeu de test German Credit (split stratifié 60/20/20, graine 42), lignes par position ; actual_default = issue réelle (y = bad)",
   "examples": [
     {
       "id": 0,
       "label": "Dossier test #0 — bon payeur réel",
+      "actual_default": false,
       "application": {
         "checking_status": "0<=X<200",
         "credit_history": "existing paid",
@@ -28,6 +29,7 @@
     {
       "id": 1,
       "label": "Dossier test #1 — bon payeur réel",
+      "actual_default": false,
       "application": {
         "checking_status": "0<=X<200",
         "credit_history": "critical/other existing credit",
@@ -52,6 +54,7 @@
     {
       "id": 2,
       "label": "Dossier test #2 — défaut réel",
+      "actual_default": true,
       "application": {
         "checking_status": "<0",
         "credit_history": "delayed previously",
@@ -76,6 +79,7 @@
     {
       "id": 4,
       "label": "Dossier test #4 — défaut réel",
+      "actual_default": true,
       "application": {
         "checking_status": "0<=X<200",
         "credit_history": "critical/other existing credit",
@@ -93,6 +97,31 @@
         "installment_commitment": 4,
         "residence_since": 2,
         "age": 23,
+        "existing_credits": 2,
+        "num_dependents": 1
+      }
+    },
+    {
+      "id": 22,
+      "label": "Dossier test #22 — défaut réel",
+      "actual_default": true,
+      "application": {
+        "checking_status": "no checking",
+        "credit_history": "critical/other existing credit",
+        "purpose": "business",
+        "savings_status": "<100",
+        "employment": "unemployed",
+        "other_parties": "none",
+        "property_magnitude": "car",
+        "other_payment_plans": "stores",
+        "housing": "own",
+        "job": "high qualif/self emp/mgmt",
+        "own_telephone": "yes",
+        "duration": 12,
+        "credit_amount": 2292.0,
+        "installment_commitment": 4,
+        "residence_since": 2,
+        "age": 42,
         "existing_credits": 2,
         "num_dependents": 1
       }

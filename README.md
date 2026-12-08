@@ -61,8 +61,20 @@ Elle affiche :
 - la probabilité de défaut, le seuil (0,167) et la décision accordé / refusé ;
 - les 3 facteurs SHAP en barres, en rouge s'ils augmentent le risque et en vert s'ils le diminuent ;
 - l'explication en langage naturel et sa source (`llm`, `fallback` ou `fallback_fidelity`).
+- pour un dossier d'exemple soumis tel quel, son issue réelle à côté de la décision, avec un badge :
+  vrai positif, faux positif, vrai négatif ou faux négatif (positif = défaut). Dès qu'un champ est
+  modifié, l'issue réelle est affichée comme inconnue.
 
-Le formulaire est pré-rempli avec des dossiers du jeu de test : #0 et #1 (bons payeurs), #2 et #4 (défauts réels).
+Le formulaire est pré-rempli avec des dossiers du jeu de test, choisis pour couvrir les quatre cas avec le
+champion v4 :
+
+| Dossier | Issue réelle | Décision | Cas |
+|---|---|---|---|
+| #0 | bon payeur | refus (47,8 %) | faux positif |
+| #1 | bon payeur | accord (5,3 %) | vrai négatif |
+| #2 | défaut | refus (66,8 %) | vrai positif |
+| #4 | défaut | refus (34,7 %) | vrai positif |
+| #22 | défaut | accord (4,2 %) | faux négatif, l'erreur la plus coûteuse (coût 5) |
 Streamlit a son propre fichier de dépendances et n'entre pas dans l'image Docker de l'API.
 
 ```bash
@@ -324,7 +336,7 @@ du candidat et du champion est consignée, avec une alerte si elle passe sous 0,
 
 ## Tests et intégration continue
 
-`pytest` regroupe 79 tests, plus 1 `xfail` qui documente le bug SHAP.
+`pytest` regroupe 85 tests, plus 1 `xfail` qui documente le bug SHAP.
 
 | Domaine | Ce qui est testé |
 |---|---|

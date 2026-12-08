@@ -275,7 +275,11 @@ notebooks/, report/         # EDA/SHAP, rapport + captures
   `/explain/text` (ou `/predict` si le texte est désactivé). URL : `CREDIT_API_URL` (défaut `http://127.0.0.1:8000`).
 - Affiche probabilité, seuil, décision Accordé/Refusé, top-3 SHAP en barres altair (rouge `#c62828` = augmente
   le risque, vert `#2e7d32` = le diminue, rang 1 en haut), texte du narrateur + source.
-- Exemples pré-remplis `ui/examples.json` : dossiers du jeu de test #0, #1 (bons), #2, #4 (défauts).
+- Exemples pré-remplis `ui/examples.json` (champ `actual_default` = issue réelle) : #0 FP (47,8 %), #1 VN, #2 VP,
+  #4 VP, #22 FN (4,2 %) → les 4 cases de la matrice de confusion (test `test_examples_cover_the_four_confusion_cells`).
+- Issue réelle + badge VP/FP/VN/FN (positif = défaut ; vert = juste, orange = FP, rouge = FN) sous la décision,
+  **seulement si le formulaire soumis est exactement l'exemple** (`ui.client.same_application`), sinon « inconnue ».
+  Logique pure dans `ui.client.outcome`. Pas de 4ᵉ métrique : tronquée (« Bon p… ») à largeur moyenne.
 - `requirements-ui.txt` (streamlit 1.68, httpx) **hors image Docker** ; inclus dans `requirements-dev.txt` pour la CI.
 - Lancement : `streamlit run ui/streamlit_app.py` (config `credit-ui` de `.claude/launch.json`, port 8501).
 - Test `tests/test_ui.py` : champs = schéma de l'API, exemples = lignes du test, couleurs, parcours complet
