@@ -66,10 +66,18 @@ EXAMPLE_APPLICATION = {
 }
 
 
+def _application_schema_extra(schema: dict) -> None:
+    """Schéma OpenAPI : exemple + titres en français (Swagger et interface de démo les affichent)."""
+    schema["examples"] = [EXAMPLE_APPLICATION]
+    for name, prop in schema.get("properties", {}).items():
+        if name in FEATURE_LABELS:
+            prop["title"] = FEATURE_LABELS[name][0].upper() + FEATURE_LABELS[name][1:]
+
+
 class CreditApplication(BaseModel):
     """Dossier de crédit. `personal_status` et `foreign_worker` sont refusés (attributs sensibles exclus)."""
 
-    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [EXAMPLE_APPLICATION]})
+    model_config = ConfigDict(extra="forbid", json_schema_extra=_application_schema_extra)
 
     checking_status: CheckingStatus
     duration: int = Field(ge=1, le=120, description="Durée en mois")

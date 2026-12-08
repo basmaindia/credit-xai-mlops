@@ -48,6 +48,31 @@ Autres commandes utiles :
 | API sur le champion versionné, sans `train.py` | `$env:MODEL_URI="models/champion/model"; $env:MODEL_REGISTRY_INFO="models/champion/registry_info.json"; uvicorn app:app --port 8000` |
 | Démo LLM (Windows, Ollama) | `powershell -File scripts/demo_llm.ps1` |
 
+### Interface de démo (Streamlit)
+
+Une petite interface, [`ui/streamlit_app.py`](ui/streamlit_app.py), consomme l'API sans dupliquer la logique du
+modèle :
+
+- le formulaire des 18 variables est construit depuis `/openapi.json` (modalités et bornes du schéma de l'API) ;
+- la prédiction, les SHAP et le texte viennent de `/explain/text`.
+
+Elle affiche :
+
+- la probabilité de défaut, le seuil (0,167) et la décision accordé / refusé ;
+- les 3 facteurs SHAP en barres, en rouge s'ils augmentent le risque et en vert s'ils le diminuent ;
+- l'explication en langage naturel et sa source (`llm`, `fallback` ou `fallback_fidelity`).
+
+Le formulaire est pré-rempli avec des dossiers du jeu de test : #0 et #1 (bons payeurs), #2 et #4 (défauts réels).
+Streamlit a son propre fichier de dépendances et n'entre pas dans l'image Docker de l'API.
+
+```bash
+pip install -r requirements-ui.txt
+uvicorn app:app --port 8000                # l'API doit tourner (autre terminal)
+streamlit run ui/streamlit_app.py          # → http://localhost:8501
+```
+
+L'URL de l'API se règle avec `CREDIT_API_URL` (défaut `http://127.0.0.1:8000`) ou dans la barre latérale.
+
 ### Reproductibilité : un champion versionné
 
 Le modèle XGBoost entraîné par `train.py` n'est **pas identique sous Windows et sous Linux**, avec pourtant les
@@ -299,7 +324,7 @@ du candidat et du champion est consignée, avec une alerte si elle passe sous 0,
 
 ## Tests et intégration continue
 
-`pytest` regroupe 75 tests, plus 1 `xfail` qui documente le bug SHAP.
+`pytest` regroupe 79 tests, plus 1 `xfail` qui documente le bug SHAP.
 
 | Domaine | Ce qui est testé |
 |---|---|
@@ -311,6 +336,7 @@ du candidat et du champion est consignée, avec une alerte si elle passe sous 0,
 | Rapports | Génération d'un rapport Evidently. |
 | Export | Service du modèle exporté sans `mlflow.db`. |
 | Entraînement | Invariants du modèle réentraîné : AUC CV ≥ 0,75, additivité, correspondance modèle / explainer, promotion. |
+| Interface | Formulaire issu du schéma de l'API, dossiers d'exemple valides ; parcours complet de l'app Streamlit (`AppTest`) contre une API réelle. |
 
 Le workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) enchaîne deux jobs.
 
@@ -345,9 +371,10 @@ credit_xai/               config, données, pipeline, SHAP, pyfunc, gouvernance,
                           service, schéma, narrateur LLM + contrôle de fidélité
 models/champion/          champion v4 figé : pyfunc (modèle + explainer), registry_info.json, références
 monitoring/               simulate.py, psi_report.py, evidently_report.py, reports/
+ui/                       interface de démo Streamlit (client de l'API, dossiers d'exemple)
 scripts/                  validate_explanations.py, check_training.py, export_model.py, demo_requests.py,
                           demo_llm.ps1, checks/
-tests/                    tests pytest (SHAP, API, gouvernance, dérive, fidélité, export, entraînement)
+tests/                    tests pytest (SHAP, API, gouvernance, dérive, fidélité, export, entraînement, UI)
 docs/                     captures d'écran
 Dockerfile, .dockerignore, requirements*.txt, pyproject.toml, .github/workflows/ci.yml
 ```

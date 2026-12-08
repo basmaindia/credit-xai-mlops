@@ -1,0 +1,101 @@
+{
+  "source": "jeu de test German Credit (split stratifié 60/20/20, graine 42), lignes par position",
+  "examples": [
+    {
+      "id": 0,
+      "label": "Dossier test #0 — bon payeur réel",
+      "application": {
+        "checking_status": "0<=X<200",
+        "credit_history": "existing paid",
+        "purpose": "business",
+        "savings_status": ">=1000",
+        "employment": "<1",
+        "other_parties": "none",
+        "property_magnitude": "real estate",
+        "other_payment_plans": "bank",
+        "housing": "own",
+        "job": "skilled",
+        "own_telephone": "yes",
+        "duration": 18,
+        "credit_amount": 1913.0,
+        "installment_commitment": 3,
+        "residence_since": 3,
+        "age": 36,
+        "existing_credits": 1,
+        "num_dependents": 1
+      }
+    },
+    {
+      "id": 1,
+      "label": "Dossier test #1 — bon payeur réel",
+      "application": {
+        "checking_status": "0<=X<200",
+        "credit_history": "critical/other existing credit",
+        "purpose": "used car",
+        "savings_status": "<100",
+        "employment": "unemployed",
+        "other_parties": "none",
+        "property_magnitude": "car",
+        "other_payment_plans": "none",
+        "housing": "own",
+        "job": "high qualif/self emp/mgmt",
+        "own_telephone": "yes",
+        "duration": 12,
+        "credit_amount": 1860.0,
+        "installment_commitment": 4,
+        "residence_since": 2,
+        "age": 34,
+        "existing_credits": 2,
+        "num_dependents": 1
+      }
+    },
+    {
+      "id": 2,
+      "label": "Dossier test #2 — défaut réel",
+      "application": {
+        "checking_status": "<0",
+        "credit_history": "delayed previously",
+        "purpose": "radio/tv",
+        "savings_status": "<100",
+        "employment": "<1",
+        "other_parties": "none",
+        "property_magnitude": "real estate",
+        "other_payment_plans": "stores",
+        "housing": "own",
+        "job": "skilled",
+        "own_telephone": "none",
+        "duration": 24,
+        "credit_amount": 1024.0,
+        "installment_commitment": 4,
+        "residence_since": 4,
+        "age": 48,
+        "existing_credits": 1,
+        "num_dependents": 1
+      }
+    },
+    {
+      "id": 4,
+      "label": "Dossier test #4 — défaut réel",
+      "application": {
+        "checking_status": "0<=X<200",
+        "credit_history": "critical/other existing credit",
+        "purpose": "radio/tv",
+        "savings_status": "500<=X<1000",
+        "employment": "1<=X<4",
+        "other_parties": "none",
+        "property_magnitude": "life insurance",
+        "other_payment_plans": "none",
+        "housing": "own",
+        "job": "unskilled resident",
+        "own_telephone": "none",
+        "duration": 27,
+        "credit_amount": 2520.0,
+        "installment_commitment": 4,
+        "residence_since": 2,
+        "age": 23,
+        "existing_credits": 2,
+        "num_dependents": 1
+      }
+    }
+  ]
+}

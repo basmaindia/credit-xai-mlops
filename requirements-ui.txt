@@ -1,0 +1,3 @@
+# Interface de démo (ui/streamlit_app.py) : hors image Docker de l'API (requirements-api.txt).
+streamlit==1.68.0
+httpx==0.29.0

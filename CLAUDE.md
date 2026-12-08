@@ -269,6 +269,20 @@ notebooks/, report/         # EDA/SHAP, rapport + captures
 - Constat démo (CPU local, llama3.2 3B ≈ 9 tokens/s, 08/12/2026) : 26–30 s par explication ; 2 dossiers réels →
   1 texte fidèle (`llm`), 1 texte qui oublie le montant (`fallback_fidelity`) → taux de fidélité 0,5.
 
+### Interface de démo Streamlit (`ui/`)
+- `ui/streamlit_app.py` **consomme l'API, sans logique de modèle** : formulaire des 18 variables construit depuis
+  `/openapi.json` (`ui/client.fields_from_openapi` : `enum` → liste déroulante, bornes min/max), appel à
+  `/explain/text` (ou `/predict` si le texte est désactivé). URL : `CREDIT_API_URL` (défaut `http://127.0.0.1:8000`).
+- Affiche probabilité, seuil, décision Accordé/Refusé, top-3 SHAP en barres altair (rouge `#c62828` = augmente
+  le risque, vert `#2e7d32` = le diminue, rang 1 en haut), texte du narrateur + source.
+- Exemples pré-remplis `ui/examples.json` : dossiers du jeu de test #0, #1 (bons), #2, #4 (défauts).
+- `requirements-ui.txt` (streamlit 1.68, httpx) **hors image Docker** ; inclus dans `requirements-dev.txt` pour la CI.
+- Lancement : `streamlit run ui/streamlit_app.py` (config `credit-ui` de `.claude/launch.json`, port 8501).
+- Test `tests/test_ui.py` : champs = schéma de l'API, exemples = lignes du test, couleurs, parcours complet
+  `streamlit.testing.v1.AppTest` contre une vraie API uvicorn (thread, port libre, LLM désactivé).
+- ⚠ Graphique altair en couches : sans `height=alt.Step(...)`, les barres s'écrasent sur une seule ligne dans
+  Streamlit ; l'ordre de l'axe y est donné par une liste explicite (le tri par champ ne tient pas entre couches).
+
 ### CI / Docker
 - `.github/workflows/ci.yml`, job **test** (Python 3.11, cache pip, cache `data/`, `LLM_ENABLED=0`) : ruff →
   `train.py` → `scripts/check_training.py` (invariants) → pytest (échecs publiés en annotations, lisibles sans
