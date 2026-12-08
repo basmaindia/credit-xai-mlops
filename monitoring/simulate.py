@@ -21,7 +21,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app import create_app  # noqa: E402
 from credit_xai import config  # noqa: E402
 from credit_xai.data import FEATURES, load_credit, split  # noqa: E402
-from monitoring.common import LOG_DIR, SCENARIOS, make_batch  # noqa: E402
+from monitoring.common import LOG_DIR, SCENARIOS, least_sensitive_feature, load_reference, make_batch  # noqa: E402
 
 INT_FIELDS = {"duration", "installment_commitment", "residence_since", "age", "existing_credits", "num_dependents"}
 
@@ -39,11 +39,13 @@ def simulate(
 ) -> dict[str, Path]:
     X, y = load_credit()
     X_test = split(X[FEATURES], y).X_test
+    ref = load_reference(tracking_uri, model_uri)
+    unimportant = least_sensitive_feature(ref.shap)  # dépend du modèle surveillé (voir monitoring/common.py)
     log_dir = Path(log_dir)
     log_dir.mkdir(parents=True, exist_ok=True)
     paths = {}
     for scenario in scenarios or list(SCENARIOS):
-        batch = make_batch(scenario, X_test)
+        batch = make_batch(scenario, X_test, unimportant=unimportant, reference=ref.inputs)
         if n is not None:
             batch = batch.head(n)
         path = log_dir / f"{scenario}.jsonl"
@@ -55,7 +57,9 @@ def simulate(
                 r.raise_for_status()
         paths[scenario] = path
         print(f"{scenario:<18} {len(batch)} dossiers → {path}")
-    (log_dir / "scenarios.json").write_text(json.dumps(SCENARIOS, ensure_ascii=False, indent=2), encoding="utf-8")
+    meta = {"scenarios": SCENARIOS, "unimportant_feature": unimportant, "model_version": ref.model_version}
+    (log_dir / "scenarios.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"Variable « peu importante » (étendue SHAP minimale) : {unimportant}")
     return paths
 
 

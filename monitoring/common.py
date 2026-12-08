@@ -10,7 +10,8 @@ import numpy as np
 import pandas as pd
 
 from credit_xai import config
-from credit_xai.data import FEATURES, normalize
+from credit_xai.data import CATEGORICAL, FEATURES, normalize
+from credit_xai.schema import CreditApplication
 
 LOG_DIR = config.LOG_DIR / "monitoring"
 REPORT_DIR = config.ROOT / "monitoring" / "reports"
@@ -21,14 +22,35 @@ SCENARIOS = {
     "normal": "Lot de production sans dérive : les 200 dossiers du jeu de test, tels quels.",
     "drift_important": "Dérive d'une variable importante : durée des crédits allongée de 12 mois "
                        "(duration, 2e variable par importance SHAP).",
-    "drift_unimportant": "Dérive d'une variable peu importante : 70 % des dossiers déclarent au moins 3 crédits "
-                         "dans la banque (existing_credits, dernière variable par importance SHAP).",
+    "drift_unimportant": "Dérive d'une variable peu importante : 70 % des dossiers déplacés vers le haut de la "
+                         "distribution (numérique) ou vers la modalité la plus rare (catégorielle) de la variable "
+                         "dont la contribution SHAP varie le moins (existing_credits pour le champion v4 : au moins "
+                         "3 crédits dans la banque).",
 }
 IMPORTANT_FEATURE = "duration"
+# Variable « peu importante » du champion v4 (entraîné sous Windows). Le modèle n'est PAS identique d'une
+# plateforme à l'autre (tirages subsample/colsample de XGBoost via la bibliothèque standard C++) : les scénarios
+# choisissent donc la variable à partir de la référence SHAP du modèle surveillé (least_sensitive_feature).
 UNIMPORTANT_FEATURE = "existing_credits"
 
 
-def make_batch(scenario: str, X_test: pd.DataFrame, seed: int = config.SEED) -> pd.DataFrame:
+def least_sensitive_feature(ref_shap: pd.DataFrame) -> str:
+    """Variable dont la contribution SHAP varie le moins sur la référence (étendue p1–p99, en log-odds) :
+    la faire dériver ne peut pas déplacer l'explication de façon matérielle."""
+    spread = ref_shap.quantile(0.99) - ref_shap.quantile(0.01)
+    return str(spread.idxmin())
+
+
+def _upper_bound(feature: str) -> float:
+    for m in CreditApplication.model_fields[feature].metadata:
+        if getattr(m, "le", None) is not None:
+            return float(m.le)
+    return np.inf
+
+
+def make_batch(scenario: str, X_test: pd.DataFrame, seed: int = config.SEED,
+               unimportant: str = UNIMPORTANT_FEATURE, reference: pd.DataFrame | None = None) -> pd.DataFrame:
+    """Lot du scénario. `unimportant` / `reference` (entrées du train) paramètrent drift_unimportant."""
     rng = np.random.default_rng(seed)
     b = X_test.copy()
     if scenario == "normal":
@@ -37,8 +59,16 @@ def make_batch(scenario: str, X_test: pd.DataFrame, seed: int = config.SEED) -> 
         b[IMPORTANT_FEATURE] = b[IMPORTANT_FEATURE] + 12
         return b
     if scenario == "drift_unimportant":
+        ref = (reference if reference is not None else X_test)[unimportant]
         hit = rng.random(len(b)) < 0.7
-        b[UNIMPORTANT_FEATURE] = np.where(hit, np.maximum(b[UNIMPORTANT_FEATURE], 2) + 1, b[UNIMPORTANT_FEATURE])
+        if unimportant in CATEGORICAL:  # vers la modalité la plus rare de la référence
+            rarest = ref.astype(str).value_counts().idxmin()
+            b[unimportant] = np.where(hit, rarest, b[unimportant].astype(str))
+        else:  # vers le haut : max(x, p75) + max(1, IQR) — pour existing_credits : max(x, 2) + 1
+            q25, q75 = ref.quantile([0.25, 0.75])
+            shifted = np.minimum(np.maximum(b[unimportant], q75) + max(1.0, float(q75 - q25)),
+                                 _upper_bound(unimportant))
+            b[unimportant] = np.where(hit, shifted, b[unimportant])
         return b
     raise ValueError(f"Scénario inconnu : {scenario}")
 

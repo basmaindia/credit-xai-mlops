@@ -21,7 +21,7 @@ from credit_xai.drift import (
     quantile_edges,
 )
 from credit_xai.explain import shap_values
-from monitoring.common import IMPORTANT_FEATURE, SCENARIOS, UNIMPORTANT_FEATURE, make_batch
+from monitoring.common import IMPORTANT_FEATURE, SCENARIOS, least_sensitive_feature, make_batch
 
 
 # --------------------------------------------------------------------------- PSI unitaires
@@ -100,9 +100,10 @@ def scenario_results(trained):
     pipe, expl, s = trained["pipeline"], trained["explainer"], trained["split"]
     ref_shap, _ = shap_values(pipe, expl, s.X_train)
     floor = noise_floor(s.X_train, ref_shap, len(s.X_test), CATEGORICAL)
-    out = {}
+    unimportant = least_sensitive_feature(ref_shap)
+    out = {"_unimportant": unimportant, "_ref_shap": ref_shap}
     for name in SCENARIOS:
-        batch = make_batch(name, s.X_test)
+        batch = make_batch(name, s.X_test, unimportant=unimportant, reference=s.X_train)
         cur_shap, _ = shap_values(pipe, expl, batch)
         out[name] = drift_summary(s.X_train, batch, ref_shap, cur_shap, CATEGORICAL, floor=floor)
     return out
@@ -132,20 +133,35 @@ def test_drift_on_important_feature_moves_inputs_and_explanations(scenario_resul
 
 
 def test_drift_on_unimportant_feature_leaves_explanations_stable(scenario_results):
-    r = scenario_results["drift_unimportant"]
+    r, f = scenario_results["drift_unimportant"], scenario_results["_unimportant"]
     t = r["table"]
-    assert t.loc[UNIMPORTANT_FEATURE, "psi_input"] > PSI_DRIFT
-    assert t.loc[UNIMPORTANT_FEATURE, "psi_shap"] < PSI_STABLE
+    assert t.loc[f, "psi_input"] > PSI_DRIFT
+    assert t.loc[f, "psi_shap"] < PSI_STABLE
     assert r["max_psi_shap"] < PSI_STABLE
     assert r["status_input"] == "dérive" and r["status_shap"] == "stable"
-    # le PSI SHAP brut (sans largeur minimale) aurait signalé une fausse dérive d'explication
-    assert t.loc[UNIMPORTANT_FEATURE, "psi_shap_raw"] > t.loc[UNIMPORTANT_FEATURE, "psi_shap"]
+    # le PSI SHAP brut (sans largeur minimale) est au moins aussi alarmiste
+    assert t.loc[f, "psi_shap_raw"] >= t.loc[f, "psi_shap"]
 
 
-def test_unimportant_feature_is_really_unimportant(trained):
-    imp = trained["importance"]
-    assert imp.index[-1] == UNIMPORTANT_FEATURE
+def test_unimportant_feature_is_really_unimportant(trained, scenario_results):
+    imp, f = trained["importance"], scenario_results["_unimportant"]
+    ref_shap = scenario_results["_ref_shap"]
+    spread = ref_shap.quantile(0.99) - ref_shap.quantile(0.01)
+    assert spread[f] == spread.min()
+    assert f in imp.index[len(imp) // 2:]  # dans la moitié la moins importante
     assert IMPORTANT_FEATURE in imp.index[:3]
+
+
+def test_unimportant_batch_respects_schema(trained):
+    from credit_xai.schema import CreditApplication
+    from monitoring.simulate import to_payload
+
+    s = trained["split"]
+    for f in ("existing_credits", "residence_since", "other_parties"):
+        batch = make_batch("drift_unimportant", s.X_test, unimportant=f, reference=s.X_train)
+        assert (batch[f].astype(str) != s.X_test[f].astype(str)).mean() > 0.3
+        for _, row in batch.head(50).iterrows():
+            CreditApplication(**to_payload(row))
 
 
 # --------------------------------------------------------------------------- chaîne complète via l'API

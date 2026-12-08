@@ -179,6 +179,13 @@ notebooks/, report/         # EDA/SHAP, rapport + captures
   1. `normal` : test tel quel ;
   2. `drift_important` : `duration` + 12 mois (2ᵉ variable par importance) ;
   3. `drift_unimportant` : 70 % des dossiers à ≥ 3 crédits (`existing_credits`, dernière par importance).
+  ⚠ **Le modèle XGBoost n'est pas identique Windows / Linux** (mêmes données, même graine : les tirages
+  subsample/colsample passent par la bibliothèque standard C++, MSVC ≠ libstdc++). Constaté en CI : sur le modèle
+  Linux, `existing_credits` n'est plus la moins importante et ses SHAP dérivent (PSI δ 0,44). → la variable du
+  scénario 3 est choisie sur la référence du modèle surveillé : `common.least_sensitive_feature` = étendue SHAP
+  p1–p99 minimale (v4 Windows : `existing_credits`, 0,16 log-odds → lot strictement identique) ; perturbation
+  numérique max(x, p75) + max(1, IQR) bornée par le schéma, catégorielle → modalité la plus rare.
+  `simulate` écrit la variable retenue dans `scenarios.json`.
 - `monitoring/psi_report.py` : CSV par scénario, `summary.json`, `psi_heatmap.png` (entrées vs SHAP, bleu
   séquentiel en 3 classes aux seuils), `importance_shift.png` ; run MLflow `monitoring-v<version>` dans
   l'expérience **`credit-risk-monitoring`** (tags `monitored_model_version`/`monitored_run_id`, métriques par

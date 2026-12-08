@@ -39,7 +39,7 @@ def test_validate_explanations_passes(trained):
 
     results = run(MODEL_URI, trained["tracking_uri"])
     assert [r for r in results if not r["ok"]] == []
-    names = {r["check"] for r in results}
-    assert {"Additivité SHAP (jeu de test)", "Correspondance modèle / explainer", "Top-3 trié, cohérent et stable",
+    names = {r["check"].split(" (")[0] for r in results}
+    assert {"Additivité SHAP", "Correspondance modèle / explainer", "Top-3 trié, cohérent et stable",
             "Dérive — normal", "Dérive — drift_important", "Dérive — drift_unimportant"} <= names
     assert markdown(results).count("✅") == len(results)
