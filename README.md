@@ -205,8 +205,9 @@ Le corps est le même que pour `/predict`, et la réponse reprend les mêmes cha
 
 Le champ `source` prend l'une de trois valeurs :
 
-- `llm` : texte d'Ollama ayant passé le contrôle de fidélité, qui vérifie que les 3 facteurs sont cités avec le
-  bon sens.
+- `llm` : texte d'Ollama ayant passé le contrôle de fidélité. Ce contrôle vérifie que les 3 facteurs sont cités
+  avec le bon sens et que le texte ne contredit pas leur valeur (pas de « solde » pour un client sans compte
+  courant). Sur 50 dossiers du test, 86 % des textes le passent.
 - `fallback` : LLM désactivé, absent, en erreur ou trop lent (`LLM_TIMEOUT_S`).
 - `fallback_fidelity` : texte du LLM rejeté par le contrôle de fidélité.
 
@@ -385,7 +386,7 @@ models/champion/          champion v4 figé : pyfunc (modèle + explainer), regi
 monitoring/               simulate.py, psi_report.py, evidently_report.py, reports/
 ui/                       interface de démo Streamlit (client de l'API, dossiers d'exemple)
 scripts/                  validate_explanations.py, check_training.py, export_model.py, demo_requests.py,
-                          demo_llm.ps1, capture_screens.py, report_figures.py, checks/
+                          demo_llm.ps1, capture_screens.py, report_figures.py, eval_narrator.py, checks/
 tests/                    tests pytest (SHAP, API, gouvernance, dérive, fidélité, export, entraînement, UI)
 docs/                     captures d'écran
 rapport/                  rapport final (main.tex, main.pdf), figures et captures générées par script
@@ -402,6 +403,8 @@ lancer `python -m playwright install chromium`.
   `psi_scenarios`. Il écrit aussi `chiffres.json`, qui recalcule tous les chiffres cités.
 - `python scripts/capture_screens.py` lance l'API, Streamlit et l'UI MLflow, puis enregistre les captures
   `screen_*.png` et arrête les serveurs. Ollama doit tourner pour le texte LLM.
+- `python scripts/eval_narrator.py` mesure la fidélité du narrateur LLM avant et après sa refonte, sur
+  50 dossiers du test. Ollama doit tourner ; le résultat va dans `chiffres.json`.
 - `tectonic rapport/main.tex` compile le rapport ; pdfLaTeX convient aussi.
 
 ## Limites connues

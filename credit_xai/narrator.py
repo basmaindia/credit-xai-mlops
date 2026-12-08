@@ -1,6 +1,8 @@
 """Bonus XAI + GenAI : reformulation du top-3 SHAP en français par un LLM local (Ollama), avec secours.
 
-Le LLM ne reçoit que la décision, la probabilité et le top-3 SHAP : il reformule, il ne décide rien.
+Le LLM ne reçoit que la décision, la probabilité et le top-3 SHAP, déjà rédigé en libellés métier avec le sens de
+chaque facteur (« - pas de compte courant : DIMINUE le risque »), plus un exemple du cas difficile (facteur qui
+diminue le risque d'une demande refusée) ; température 0. Il reformule, il ne décide rien.
 Si Ollama est désactivé, absent, lent (timeout court) ou renvoie une réponse inexploitable, on renvoie un texte
 de secours déterministe construit à partir des mêmes éléments. Un texte LLM qui ne cite pas les 3 facteurs
 avec le bon sens (contrôle de fidélité) est aussi remplacé par le secours (source « fallback_fidelity »).
@@ -15,49 +17,74 @@ from dataclasses import dataclass
 import httpx
 
 from credit_xai.fidelity import check_fidelity
-from credit_xai.schema import FEATURE_LABELS
+from credit_xai.phrasing import describe
 
 DEFAULT_MODEL = "llama3.2"
+TEMPERATURE = 0.0  # déterministe : un même dossier reçoit toujours le même texte
+NUM_PREDICT = 200
+# un seul paragraphe : on coupe avant toute liste, note ou second paragraphe (llama3.2 recopiait le prompt)
+STOP = ["\n\n", "\n-", " : - ", "Note :", "Note:", "Remarque"]
 
 
 def _pct(x: float, digits: int = 0) -> str:
     return f"{x * 100:.{digits}f} %".replace(".", ",")
 
 
-def _value(v) -> str:
-    return f"{v:g}" if isinstance(v, float) else str(v)
+def factor_phrase(f: dict) -> str:
+    """Libellé métier de la valeur (« pas de compte courant »), cf. credit_xai.phrasing."""
+    return describe(f["feature"], f["value"])
 
 
 def fallback_text(pred: dict) -> str:
-    """Texte déterministe : décision, probabilité vs seuil, top-3 avec sens de l'effet."""
+    """Texte déterministe : décision, probabilité vs seuil, top-3 en libellés métier avec sens de l'effet."""
     verdict = "refusée" if pred["decision"] == "refus" else "acceptée"
-    factors = " ; ".join(
-        f"{FEATURE_LABELS.get(f['feature'], f['feature'])} « {_value(f['value'])} » {f['effect']}"
-        for f in pred["top3"]
-    )
+    factors = " ; ".join(f"{factor_phrase(f)}, qui {f['effect']}" for f in pred["top3"])
     return (
         f"Demande {verdict} : probabilité de défaut estimée à {_pct(pred['probability'])} "
         f"pour un seuil de {_pct(pred['threshold'], 1)}. Principaux facteurs : {factors}."
     )
 
 
+def _case(decision: str, probability: str, threshold: str, factors: list[tuple[str, str]]) -> str:
+    lines = "\n".join(f"- {phrase} : {effect.upper().replace(' LE RISQUE', '')} le risque"
+                      for phrase, effect in factors)
+    return f"Décision : demande {decision}, risque de défaut estimé à {probability} (seuil de refus : {threshold}).\n" \
+           f"Facteurs, du plus important au moins important :\n{lines}\n"
+
+
+# Exemple (few-shot) du cas que llama3.2 ratait : un facteur qui DIMINUE le risque d'une demande refusée.
+FEW_SHOT = (
+    _case("refusée", "41 %", "16,7 %", [("durée du crédit de 36 mois", "augmente le risque"),
+                                         ("pas d'épargne connue", "augmente le risque"),
+                                         ("propriétaire de son logement", "diminue le risque")])
+    + "Texte : Votre demande est refusée, car le risque de défaut est estimé à 41 %, au-dessus du seuil de 16,7 %. "
+    "La durée du crédit de 36 mois augmente le risque et l'absence d'épargne connue augmente aussi le risque, "
+    "tandis que le fait d'être propriétaire de votre logement diminue le risque.\n"
+)
+
+
 def build_prompt(pred: dict) -> str:
-    # pas de contributions chiffrées dans le prompt : le LLM les recopiait (log-odds incompréhensibles pour un client)
-    factors = " ; ".join(
-        f"{FEATURE_LABELS.get(f['feature'], f['feature'])} = {_value(f['value'])} ({f['effect']})"
-        for f in pred["top3"]
-    )
+    # pas de contributions chiffrées : le LLM les recopiait (log-odds incompréhensibles pour un client) ;
+    # valeurs en libellés métier : les codes bruts (« no checking ») étaient mal interprétés
     verdict = "refusée" if pred["decision"] == "refus" else "acceptée"
+    case = _case(verdict, _pct(pred["probability"]), _pct(pred["threshold"], 1),
+                 [(factor_phrase(f), f["effect"]) for f in pred["top3"]])
     return (
         "Tu expliques une décision de crédit à un client, en français, de façon claire et neutre.\n"
-        f"Décision : demande {verdict}, risque de défaut estimé à {_pct(pred['probability'])} "
-        f"(seuil de refus : {_pct(pred['threshold'], 1)}).\n"
-        f"Les trois facteurs qui ont le plus pesé : {factors}.\n"
-        "Consignes : UN seul paragraphe de 2 phrases au maximum, sans liste ni puces ; cite la décision puis ces "
-        "trois facteurs uniquement, avec leur sens ; n'invente aucun autre facteur ni chiffre ; pas de conseil.\n"
-        "Exemple de style : « Votre demande est acceptée, avec un risque de défaut estimé à 8 %. Votre épargne "
-        "importante et la courte durée du crédit réduisent le risque, tandis que le montant élevé l'augmente. »\n"
-        "Texte :"
+        "Consignes :\n"
+        "1. Commence par « Votre demande est acceptée » ou « Votre demande est refusée », puis le risque estimé.\n"
+        "2. Reprends TOUS les facteurs fournis, dans l'ordre, sans en oublier ni en ajouter aucun.\n"
+        "3. Pour chaque facteur, écris explicitement « augmente le risque » ou « diminue le risque », exactement "
+        "comme indiqué ; n'inverse jamais un sens.\n"
+        "4. Un facteur peut DIMINUER le risque même si la demande est refusée (et l'AUGMENTER même si elle est "
+        "acceptée) : dis-le tel quel. Utilise « tandis que » seulement avant un facteur de sens opposé au "
+        "précédent.\n"
+        "5. Reprends la description de chaque facteur telle quelle, négations comprises (« pas de compte "
+        "courant » signifie que le client n'a pas de compte : ne parle ni de son compte ni de son solde) ; "
+        "n'invente aucun chiffre ni commentaire ; pas de conseil ; un seul paragraphe de 2 ou 3 phrases, "
+        "sans liste.\n\n"
+        f"Exemple\n{FEW_SHOT}\n"
+        f"À toi\n{case}Texte :"
     )
 
 
@@ -138,7 +165,8 @@ class OllamaNarrator:
         }
 
     # --- génération
-    def _generate(self, prompt: str, model: str) -> str:
+    def _generate(self, prompt: str, model: str, temperature: float = TEMPERATURE,
+                  num_predict: int = NUM_PREDICT) -> str:
         r = httpx.post(
             f"{self.url}/api/generate",
             json={
@@ -146,7 +174,7 @@ class OllamaNarrator:
                 "prompt": prompt,
                 "stream": False,
                 "keep_alive": "30m",  # garde le modèle en mémoire entre deux demandes
-                "options": {"temperature": 0.2, "num_predict": 120},
+                "options": {"temperature": temperature, "num_predict": num_predict, "seed": 42, "stop": STOP},
             },
             timeout=httpx.Timeout(self.timeout, connect=1.0),
         )

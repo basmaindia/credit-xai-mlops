@@ -386,14 +386,13 @@ ajoute l'\textbf{issue réelle} et un badge VP, FP, VN ou FN : vert si la décis
 FP (coût 1), rouge pour un FN (coût 5). Dès qu'un champ est modifié, l'issue devient « inconnue ».
 
 \noindent\begin{minipage}[t]{0.49\linewidth}
-\centering\includegraphics[width=\linewidth,height=8.6cm,keepaspectratio]{figures/screen_ui_tp.png}
+\centering\includegraphics[width=\linewidth,height=8.0cm,keepaspectratio]{figures/screen_ui_tp.png}
 \end{minipage}\hfill
 \begin{minipage}[t]{0.49\linewidth}
-\centering\includegraphics[width=\linewidth,height=8.6cm,keepaspectratio]{figures/screen_swagger.png}
+\centering\includegraphics[width=\linewidth,height=8.0cm,keepaspectratio]{figures/screen_swagger.png}
 \end{minipage}
-\captionof{figure}{À gauche, interface Streamlit sur le dossier \#2 (vrai positif) : texte du LLM rejeté
-par le contrôle de fidélité, remplacé par le texte de secours. À droite, réponse 200 de \texttt{/predict} dans
-Swagger.}
+\captionof{figure}{À gauche, interface Streamlit sur le dossier \#2 (vrai positif) : texte du LLM accepté
+par le contrôle de fidélité (section~7). À droite, réponse 200 de \texttt{/predict} dans Swagger.}
 \label{fig:ui}
 
 % ------------------------------------------------------------------ 6
@@ -464,37 +463,75 @@ reste « dérive », par les entrées : l'information n'est pas perdue, elle est
 
 % ------------------------------------------------------------------ 7
 \sect{XAI et IA générative}
-\texttt{POST /explain/text} confie au LLM local \textbf{llama3.2 (Ollama)} une reformulation du top-3 en
-deux phrases destinées au client. Le LLM ne reçoit que la décision, la probabilité, le seuil, les libellés
-et le sens des trois facteurs, \emph{sans} contributions chiffrées : avec elles, il recopiait les log-odds.
-Trois garde-fous encadrent la génération :
+\texttt{POST /explain/text} confie au LLM local \textbf{llama3.2 (Ollama, 3~milliards de paramètres)} une
+reformulation du top-3 destinée au client. Le LLM ne reçoit ni les contributions chiffrées ni les données
+brutes : il reformule, il ne décide rien. Deux garde-fous existaient dès la première version : un délai
+maximal (\texttt{LLM\_TIMEOUT\_S}) et un \textbf{texte de secours déterministe}. Le troisième, le
+\textbf{contrôle de fidélité} (\texttt{credit\_xai/fidelity.py}), remplace par ce secours tout texte infidèle
+(\texttt{source = "fallback\_fidelity"}) ; son taux est exposé dans \texttt{/health}.
+
+\textbf{Constat.} La première version envoyait les codes bruts (« checking\_status = no checking ») et une
+consigne de style. Résultat : 2 textes fidèles sur 6 lors des premières captures. Le dossier \#2 était rejeté
+à chaque essai, car le LLM omettait ou inversait le montant, un facteur qui \emph{diminue} le risque d'une
+demande refusée. Pire, pour le \#22, un texte parlant du « solde du compte courant » d'un client \emph{sans}
+compte était accepté.
+
+\textbf{Refonte}, en trois points :
 \begin{itemize}\setlength{\itemsep}{0pt}
-\item un délai maximal (\texttt{LLM\_TIMEOUT\_S}, 8~s par défaut, 60~s pour la démo) ;
-\item un \textbf{texte de secours déterministe} construit sur un gabarit, utilisé si Ollama est absent, en
-erreur, trop lent, ou si sa réponse est vide ou trop longue ;
-\item un \textbf{contrôle de fidélité} (\texttt{credit\_xai/fidelity.py}) : les trois variables doivent être
-citées (libellé, synonyme ou modalité) avec le bon sens. Sinon le texte est remplacé par le secours, avec
-\texttt{source = "fallback\_fidelity"}.
+\item \textbf{Libellés métier} (\texttt{credit\_xai/phrasing.py}) pour toutes les modalités des 18 variables :
+« no checking » devient « pas de compte courant », « <0 » devient « compte courant débiteur », une durée de 24
+devient « durée du crédit de 24 mois ». Le texte de secours emploie les mêmes libellés.
+\item \textbf{Prompt directif}. Les facteurs arrivent déjà rédigés avec leur sens (« - pas de compte courant :
+DIMINUE le risque ») et doivent tous être repris, dans l'ordre, sans inversion. Le prompt rappelle qu'un
+facteur peut diminuer le risque d'une demande refusée et donne un exemple (\emph{few-shot}) de ce cas. La
+température est fixée à 0 et la génération s'arrête au premier paragraphe.
+\item \textbf{Contrôle renforcé}. En plus de la mention et du sens, il vérifie la \emph{non-contradiction}
+avec la valeur : formulations interdites (« solde » ou « découvert » pour un client sans compte, « épargne
+importante » sans épargne connue…) et, pour une absence, négation exigée (« pas de », « absence de »).
 \end{itemize}
-Le taux de fidélité est exposé dans \texttt{/health}. Lors des captures de ce rapport, 6 générations ont été
-produites (11 à 30~s chacune sur CPU) et 2 seulement ont passé le contrôle (taux 0,33). Pour le dossier \#2,
-les 3 tentatives ont été rejetées, comme lors d'une session antérieure : le troisième facteur, un montant qui
-\emph{diminue} le risque d'un dossier refusé, va contre le récit du refus, et le LLM l'omet ou en inverse le
-sens. La figure~\ref{fig:ui} montre donc honnêtement le texte de secours. Pour le dossier \#0, le texte
-accepté est le suivant : « Votre demande de crédit est refusée en raison d'un risque de défaut estimé à 48~\%.
-Les facteurs qui ont le plus pesé sur cette décision sont votre épargne importante, qui diminue le risque, et
-les autres crédits en cours, qui augmentent le risque, ainsi que la durée du crédit […] ». Le contrôle a
-aussi des limites : pour le \#22, il valide « votre solde du compte courant […] contribue à réduire le
-risque », alors que la modalité est l'\emph{absence} de compte. Le sens est juste, la formulation est
-trompeuse. \textbf{Leçon} : un LLM de 3~milliards de paramètres reformule bien mais n'est pas fiable seul ;
-le contrôle automatique transforme une hallucination en repli traçable, au lieu d'une explication fausse
-présentée au client.
+
+\textbf{Mesure} (\texttt{scripts/eval\_narrator.py}) : 50 premiers dossiers du jeu de test, même modèle
+llama3.2, une génération par dossier et par version. Le contrôle d'origine (mention et sens) et le contrôle
+renforcé sont appliqués aux deux versions.
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{lcc}
+\toprule
+ & Avant & Après \\
+\midrule
+Taux de fidélité, contrôle d'origine (mention + sens) & 48\pct & \textbf{92\pct} \\
+Taux de fidélité, contrôle renforcé (+ non-contradiction) & 28\pct & \textbf{86\pct} \\
+\quad dont cas difficiles : facteur de sens opposé à la décision (29 dossiers) & 38\pct & 86\pct \\
+Textes avec facteur oublié / sens inversé / valeur contredite & 11 / 16 / 20 & 1 / 4 / 5 \\
+Durée médiane d'une génération (CPU) & 23,4~s & 17,5~s \\
+\bottomrule
+\end{tabular}
+\caption{Narrateur avant et après la refonte (50 dossiers du test, llama3.2 ; un texte peut cumuler plusieurs
+défauts).}
+\label{tab:narrator}
+\end{table}
+
+Le dossier \#2 reçoit désormais un texte accepté (figure~\ref{fig:ui}), de même que \#0 et \#22
+(figure~\ref{fig:uierr}). Pour le \#22, le texte dit « la non-existence d'un compte courant diminue le
+risque », ce qui est exact. \textbf{Limite résiduelle.} Les 7 textes encore rejetés le sont à juste titre
+après relecture :
+\begin{itemize}\setlength{\itemsep}{0pt}
+\item sens inversé par un « tandis que » mal placé (\#5, \#8) ;
+\item valeur déformée : une épargne d'au moins 1\,000~DM décrite comme absente (\#9) ;
+\item facteur contradictoire ajouté : « la présence d'un compte courant […] et l'absence de ce dernier » (\#13).
+\end{itemize}
+Le contrôle reste lexical : il ne voit pas une phrase ajoutée hors des trois facteurs. Pour le \#2, le texte
+accepté se termine par « tandis que votre situation financière générale n'a pas été évaluée en détail »,
+une affirmation qui n'est dans aucune donnée. \textbf{Leçon} : un petit LLM bien guidé reformule fidèlement
+la grande majorité des explications, mais il ne doit jamais être servi sans contrôle. Le contrôle transforme
+une hallucination en repli traçable, au lieu d'une explication fausse présentée au client.
 
 \noindent\begin{minipage}[t]{0.49\linewidth}
-\centering\includegraphics[width=\linewidth,height=8.4cm,keepaspectratio]{figures/screen_ui_fp.png}
+\centering\includegraphics[width=\linewidth,height=7.3cm,keepaspectratio]{figures/screen_ui_fp.png}
 \end{minipage}\hfill
 \begin{minipage}[t]{0.49\linewidth}
-\centering\includegraphics[width=\linewidth,height=8.4cm,keepaspectratio]{figures/screen_ui_fn.png}
+\centering\includegraphics[width=\linewidth,height=7.3cm,keepaspectratio]{figures/screen_ui_fn.png}
 \end{minipage}
 \captionof{figure}{Dossiers \#0 (faux positif, badge orange) et \#22 (faux négatif, badge rouge) : textes du
 LLM acceptés par le contrôle de fidélité (\texttt{source = llm}).}
@@ -502,7 +539,7 @@ LLM acceptés par le contrôle de fidélité (\texttt{source = llm}).}
 
 % ------------------------------------------------------------------ 8
 \sect{Qualité, reproductibilité et déploiement}
-\textbf{Tests et CI.} 86 tests pytest répartis en 7 modules (85 réussis, 1 \texttt{xfail} attendu). Ils
+\textbf{Tests et CI.} 94 tests pytest répartis en 7 modules (93 réussis, 1 \texttt{xfail} attendu). Ils
 couvrent :
 \begin{itemize}\setlength{\itemsep}{0pt}
 \item l'additivité SHAP et l'égalité des SHAP embarqués avec un \texttt{TreeExplainer} recréé ;
@@ -544,7 +581,8 @@ Le champion v4 atteint une AUC CV de 0,783 et une AUC test de 0,791. Il est bien
 0,210, ECE 0,082). Au seuil de coût 0,167, il rattrape 85\pct{} des défauts et réduit le coût de 27\pct{}
 par rapport au seuil 0,5. L'additivité SHAP est vérifiée à $5\cdot10^{-6}$ près. L'API répond en 130~ms au
 p95 avec les 18 SHAP. Le PSI-SHAP détecte la dérive importante (4,00) et classe stable la dérive sans effet
-sur les explications (0,071 contre 0,368 en brut).
+sur les explications (0,071 contre 0,368 en brut). Le narrateur LLM, refondu, est fidèle dans 86\pct{} des
+cas au contrôle renforcé, contre 28\pct{} auparavant (50 dossiers).
 
 \subsection{Apports}
 L'explication est traitée comme un artefact MLOps à part entière. Elle est \textbf{liée} au modèle (pyfunc
@@ -561,8 +599,8 @@ réalisée.
 \item SHAP explique le modèle, pas le monde : les contributions de variables corrélées se partagent
 arbitrairement.
 \item Dérives simulées et non observées ; seuils $\delta$ et 0,25 fixés par jugement d'expert.
-\item Narrateur lent sur CPU (11 à 30~s) et peu fidèle (taux 0,33 sur nos captures) ; le contrôle vérifie les
-mentions et le sens, pas la justesse de la formulation.
+\item Narrateur lent sur CPU (17,5~s médian) ; 14\pct{} des textes restent rejetés, et le contrôle, lexical,
+ne détecte pas une phrase ajoutée hors des trois facteurs.
 \end{itemize}
 
 \subsection{Perspectives}
@@ -571,7 +609,8 @@ mentions et le sens, pas la justesse de la formulation.
 \item Explications contrefactuelles (« quel changement ferait accepter le dossier ? »), plus actionnables
 pour le client.
 \item Monitoring planifié sur fenêtres glissantes et alerte déclenchant un réentraînement candidat.
-\item Narrateur plus grand ou contraint (génération guidée par gabarit), et évaluation humaine des textes.
+\item Narrateur : contrôle sémantique des phrases hors facteurs (modèle d'inférence textuelle), génération
+contrainte par gabarit, évaluation humaine des textes.
 \item Déploiement cloud de l'image et registre MLflow partagé.
 \end{itemize}
 

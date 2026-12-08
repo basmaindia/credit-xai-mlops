@@ -1,41 +1,23 @@
 {
-  "date": "2026-12-08T18:34:12.844649+00:00",
+  "date": "2026-12-08T20:10:13.571983+00:00",
   "attempts": [
     {
       "dossier": 2,
       "attempt": 1,
-      "source": "fallback_fidelity",
-      "seconds": 30.0
-    },
-    {
-      "dossier": 2,
-      "attempt": 2,
-      "source": "fallback_fidelity",
-      "seconds": 18.3
-    },
-    {
-      "dossier": 2,
-      "attempt": 3,
-      "source": "fallback_fidelity",
-      "seconds": 14.7
+      "source": "llm",
+      "seconds": 57.5
     },
     {
       "dossier": 0,
       "attempt": 1,
       "source": "llm",
-      "seconds": 27.4
+      "seconds": 22.9
     },
     {
       "dossier": 22,
       "attempt": 1,
-      "source": "fallback_fidelity",
-      "seconds": 29.5
-    },
-    {
-      "dossier": 22,
-      "attempt": 2,
       "source": "llm",
-      "seconds": 11.1
+      "seconds": 21.8
     }
   ],
   "files": [
@@ -59,13 +41,13 @@
     ],
     "timeout_s": 60.0,
     "stats": {
-      "requests": 6,
-      "llm_generated": 6,
-      "fidelity_passed": 2,
-      "fidelity_failed": 4,
+      "requests": 3,
+      "llm_generated": 3,
+      "fidelity_passed": 3,
+      "fidelity_failed": 0,
       "fallback_unavailable": 0,
       "fallback_error": 0
     },
-    "fidelity_rate": 0.3333333333333333
+    "fidelity_rate": 1.0
   }
 }

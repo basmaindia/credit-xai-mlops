@@ -498,5 +498,72 @@
         "shap_existing_credits"
       ]
     }
+  },
+  "narrator_eval": {
+    "date": "2026-12-08T20:10:06+00:00",
+    "model": "llama3.2:latest",
+    "dossiers": "jeu de test, positions 0 à 49",
+    "avant": {
+      "n": 50,
+      "rate_original_check": 0.48,
+      "rate_strict_check": 0.28,
+      "n_hard": 29,
+      "rate_strict_check_hard": 0.379,
+      "failures_strict_check": {
+        "missing": 11,
+        "wrong_direction": 16,
+        "contradictions": 20
+      },
+      "seconds_median": 23.4,
+      "temperature": 0.2,
+      "num_predict": 120
+    },
+    "apres": {
+      "n": 50,
+      "rate_original_check": 0.92,
+      "rate_strict_check": 0.86,
+      "n_hard": 29,
+      "rate_strict_check_hard": 0.862,
+      "failures_strict_check": {
+        "missing": 1,
+        "wrong_direction": 4,
+        "contradictions": 5
+      },
+      "seconds_median": 17.5,
+      "temperature": 0.0,
+      "num_predict": 200
+    },
+    "examples": {
+      "0": {
+        "avant": {
+          "ok": true,
+          "text": "Décision refusée pour votre demande de crédit, car le risque de défaut estimé à 48 % dépasse le seuil de refus de 16,7 %. Les facteurs qui ont contribué à cette décision sont l'épargne importante, qui diminue le risque, ainsi que les autres crédits en cours, qui augmentent le risque, et la durée du crédit relativement longue de 18 mois."
+        },
+        "apres": {
+          "ok": true,
+          "text": "Votre demande est refusée, car le risque de défaut est estimé à 48 %, au-dessus du seuil de 16,7 %. La présence d'épargne d'au moins 1 000 DM diminue le risque. Cependant, l'existence d'autres crédits en cours auprès d'une autre banque augmente le risque et la durée du crédit de 18 mois augmente aussi le risque."
+        }
+      },
+      "2": {
+        "avant": {
+          "ok": true,
+          "text": "Décision refusée, car votre demande est rejetée en raison d'un risque de défaut estimé à 67 %. Les facteurs qui ont le plus pesé sur cette décision sont votre solde du compte courant négatif, qui augmente le risque, ainsi que la durée du crédit de 24 mois, également augmentant le risque, et malgré un montant du crédit relativement élevé, ce dernier diminue légèrement le risque."
+        },
+        "apres": {
+          "ok": true,
+          "text": "Votre demande est refusée, car le risque de défaut est estimé à 67 %, au-dessus du seuil de 16,7 %. Le fait que vous ayez un compte courant débiteur augmente le risque et la durée du crédit de 24 mois augmentent aussi le risque. Cependant, le montant du crédit de 1 024 DM diminue le risque, tandis que votre situation financière générale n'a pas été évaluée en détail."
+        }
+      },
+      "22": {
+        "avant": {
+          "ok": false,
+          "text": "Décision : votre demande est acceptée, avec un risque de défaut estimé à 4 %. Les facteurs qui ont le plus pesé sur cette décision sont la solde de votre compte courant, qui diminue le risque en raison de son état no checking, ainsi que votre historique de crédit, qui est considéré comme critical/other existing credit et contribue également à réduire le risque. De plus, la durée du crédit, qui est de 12 mois, a également joué un rôle dans cette décision"
+        },
+        "apres": {
+          "ok": true,
+          "text": "Votre demande est acceptée, car le risque de défaut est estimé à 4 %, en dessous du seuil de 16,7 %. La non-existence d'un compte courant diminue le risque et l'historique de crédit signalé critique ou les credits dans d'autres banques diminue aussi le risque. La durée du crédit de 12 mois diminue le risque."
+        }
+      }
+    }
   }
 }

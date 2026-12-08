@@ -9,6 +9,7 @@ import pytest
 
 from credit_xai.data import FEATURES, SENSITIVE
 from credit_xai.narrator import OllamaNarrator, fallback_text
+from credit_xai.phrasing import describe
 from credit_xai.pyfunc_model import logit
 from credit_xai.schema import EXAMPLE_APPLICATION, CreditApplication
 
@@ -125,8 +126,8 @@ def test_explain_text_fallback(client):
     assert body["source"] == "fallback" and body["llm_model"] is None and body["fidelity"] is None
     assert body["text"] == fallback_text(body)
     assert ("refusée" if body["decision"] == "refus" else "acceptée") in body["text"]
-    for f in body["top3"]:
-        assert f["label"] in body["text"]
+    for f in body["top3"]:  # facteurs en libellés métier (« durée du crédit de 6 mois »), avec leur sens
+        assert f"{describe(f['feature'], f['value'])}, qui {f['effect']}" in body["text"]
 
 
 def test_explain_text_rejects_invalid_input(client):

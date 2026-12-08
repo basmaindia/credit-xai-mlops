@@ -377,8 +377,11 @@ def main() -> None:
     fig_psi(nums)
     print("Evidently (colonnes en dérive)…")
     nums["evidently"] = evidently_counts()
-    (OUT / "chiffres.json").write_text(json.dumps(nums, indent=2, ensure_ascii=False, default=str) + "\n",
-                                       encoding="utf-8")
+    path = OUT / "chiffres.json"
+    if path.exists():  # clés écrites par d'autres scripts (ex. narrator_eval de scripts/eval_narrator.py) conservées
+        previous = json.loads(path.read_text(encoding="utf-8"))
+        nums = {**{k: v for k, v in previous.items() if k not in nums}, **nums}
+    path.write_text(json.dumps(nums, indent=2, ensure_ascii=False, default=str) + "\n", encoding="utf-8")
     print(f"  chiffres.json ({len(json.dumps(nums, default=str))} caractères)")
 
 

@@ -126,7 +126,7 @@ class ExplanationResponse(PredictionResponse):
     text: str
     source: Literal["llm", "fallback", "fallback_fidelity"] = Field(
         description="llm : texte généré et fidèle ; fallback : LLM indisponible/lent/en erreur ; "
-        "fallback_fidelity : texte LLM rejeté (facteur oublié ou sens erroné)"
+        "fallback_fidelity : texte LLM rejeté (facteur oublié, sens erroné ou valeur contredite)"
     )
     llm_model: str | None = None
     fidelity: dict | None = Field(default=None, description="Contrôle de fidélité du texte LLM (si généré)")
