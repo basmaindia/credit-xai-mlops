@@ -48,6 +48,9 @@ Write-Host ("Modèle chargé en {0:N1} s." -f $sw.Elapsed.TotalSeconds)
 $env:LLM_TIMEOUT_S = "$TimeoutS"
 $env:LLM_ENABLED = "1"
 $env:OLLAMA_MODEL = ($models | Where-Object { $_ -like "$Model*" } | Select-Object -First 1)
+# Champion versionné du dépôt (identique sur toutes les plateformes), sans base MLflow
+$env:MODEL_URI = Join-Path $root "models\champion\model"
+$env:MODEL_REGISTRY_INFO = Join-Path $root "models\champion\registry_info.json"
 Write-Host "Lancement de l'API sur http://localhost:$Port (LLM_TIMEOUT_S=$TimeoutS, OLLAMA_MODEL=$env:OLLAMA_MODEL)..."
 Set-Location $root
 & (Join-Path $root ".venv\Scripts\python.exe") -m uvicorn app:app --port $Port

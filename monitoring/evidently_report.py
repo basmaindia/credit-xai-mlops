@@ -18,6 +18,7 @@ if __package__ in (None, ""):
 
 import pandas as pd  # noqa: E402
 
+from credit_xai import config  # noqa: E402
 from credit_xai.data import CATEGORICAL, FEATURES, NUMERIC  # noqa: E402
 from credit_xai.drift import PSI_DRIFT  # noqa: E402
 from monitoring import _pandas_compat  # noqa: E402, F401  (cale pandas 3 avant tout import d'evidently)
@@ -44,8 +45,8 @@ def build_report(reference: pd.DataFrame, current: pd.DataFrame):
 
 
 def main(tracking_uri: str | None = None, log_dir: Path = LOG_DIR, out_dir: Path = REPORT_DIR,
-         scenarios: list[str] | None = None) -> dict[str, Path]:
-    ref = load_reference(tracking_uri)
+         scenarios: list[str] | None = None, champion_dir: str | Path | None = config.CHAMPION_DIR) -> dict[str, Path]:
+    ref = load_reference(tracking_uri, champion_dir=champion_dir)
     reference = combine(ref.inputs, ref.shap)
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -67,5 +68,6 @@ if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser()
     ap.add_argument("--scenarios", nargs="+", choices=list(SCENARIOS))
+    ap.add_argument("--registry", action="store_true", help="référence du champion du registre MLflow")
     a = ap.parse_args()
-    main(scenarios=a.scenarios)
+    main(scenarios=a.scenarios, champion_dir=None if a.registry else config.CHAMPION_DIR)

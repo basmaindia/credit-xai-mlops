@@ -46,8 +46,13 @@ jobs:
       - name: Lint (ruff)
         run: ruff check .
 
+      # Le modèle réentraîné diffère selon la plateforme (XGBoost Windows ≠ Linux) : on n'en vérifie que des
+      # invariants. Les attentes fines (dérive des 3 scénarios) portent sur le champion versionné models/champion/.
       - name: Entraînement + enregistrement MLflow (train.py)
         run: python train.py
+
+      - name: Invariants de l'entraînement (AUC CV ≥ 0,75, additivité, modèle/explainer, promotion)
+        run: python scripts/check_training.py
 
       - name: Tests (pytest)
         run: pytest -q -rxXs --junitxml=pytest.xml
@@ -64,10 +69,10 @@ jobs:
                   print(f"::error title={case.get('classname')}.{case.get('name')}::{text}")
           PY
 
-      - name: Validation des explications (additivité, modèle/explainer, top-3, PSI des 3 scénarios)
+      - name: Validation des explications du champion versionné (additivité, modèle/explainer, top-3, dérive)
         run: python scripts/validate_explanations.py --json validation.json
 
-      - name: Monitoring — simulation des 3 scénarios et rapports Evidently / PSI
+      - name: Monitoring du champion versionné — 3 scénarios, rapports Evidently / PSI
         run: |
           python -m monitoring.simulate
           python -m monitoring.evidently_report

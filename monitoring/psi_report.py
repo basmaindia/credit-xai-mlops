@@ -26,6 +26,7 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 from matplotlib.colors import BoundaryNorm, ListedColormap  # noqa: E402
 
+from credit_xai import config  # noqa: E402
 from credit_xai.data import CATEGORICAL  # noqa: E402
 from credit_xai.drift import (  # noqa: E402
     NOISE_BOOTSTRAPS,
@@ -158,8 +159,11 @@ def write_outputs(results: dict[str, dict], ref: Reference, out_dir: Path) -> di
     return summary
 
 
-def log_to_mlflow(results: dict[str, dict], ref: Reference, out_dir: Path) -> str:
-    """Run « monitoring » lié au modèle surveillé (tags + métriques rattachées au LoggedModel si possible)."""
+def log_to_mlflow(results: dict[str, dict], ref: Reference, out_dir: Path, tracking_uri: str | None = None) -> str:
+    """Run « monitoring » lié au modèle surveillé. Les métriques sont aussi rattachées au LoggedModel, et les tags
+    `last_monitoring_*` posés sur la version du registre, quand ce modèle est bien présent dans ce suivi MLflow."""
+    mlflow.set_tracking_uri(tracking_uri or config.TRACKING_URI)
+    client = mlflow.MlflowClient()
     mlflow.set_experiment(MONITORING_EXPERIMENT)
     with mlflow.start_run(run_name=f"monitoring-v{ref.model_version}") as run:
         mlflow.set_tags({
@@ -167,7 +171,7 @@ def log_to_mlflow(results: dict[str, dict], ref: Reference, out_dir: Path) -> st
             "monitored_model_name": ref.model_name,
             "monitored_model_version": ref.model_version,
             "monitored_run_id": ref.run_id,
-            "reference": "train du run champion (monitoring/*.parquet)",
+            "reference": f"train du run champion (monitoring/*.parquet), source {ref.source}",
             **{f"status_{s}": r["status"] for s, r in results.items()},
         })
         mlflow.log_params({"psi_bins": 10, "psi_stable": PSI_STABLE, "psi_drift": PSI_DRIFT,
@@ -187,27 +191,45 @@ def log_to_mlflow(results: dict[str, dict], ref: Reference, out_dir: Path) -> st
                 metrics[f"{s}_psi_input_{feat}"] = row["psi_input"]
                 metrics[f"{s}_psi_shap_{feat}"] = row["psi_shap"]
         mlflow.log_metrics(metrics)
-        if ref.model_id:  # MLflow 3 : rattache aussi les métriques résumées au LoggedModel surveillé
+        if _logged_model_exists(client, ref.model_id):  # MLflow 3 : métriques résumées sur le LoggedModel
             for s, r in results.items():
                 for k in ("max_psi_input", "max_psi_shap", "spearman_importance"):
                     mlflow.log_metric(f"monitoring_{s}_{k}", r[k], model_id=ref.model_id)
         mlflow.log_artifacts(str(out_dir), "monitoring_report")
-        client = mlflow.MlflowClient()
-        client.set_model_version_tag(ref.model_name, ref.model_version, "last_monitoring_run", run.info.run_id)
-        client.set_model_version_tag(ref.model_name, ref.model_version, "last_monitoring_status",
-                                     json.dumps({s: r["status"] for s, r in results.items()}, ensure_ascii=False))
+        if _registry_version_matches(client, ref):
+            client.set_model_version_tag(ref.model_name, ref.model_version, "last_monitoring_run", run.info.run_id)
+            client.set_model_version_tag(ref.model_name, ref.model_version, "last_monitoring_status",
+                                         json.dumps({s: r["status"] for s, r in results.items()}, ensure_ascii=False))
         return run.info.run_id
 
 
+def _logged_model_exists(client: mlflow.MlflowClient, model_id: str | None) -> bool:
+    if not model_id:
+        return False
+    try:
+        client.get_logged_model(model_id)
+        return True
+    except Exception:
+        return False
+
+
+def _registry_version_matches(client: mlflow.MlflowClient, ref: Reference) -> bool:
+    """La version du registre est-elle bien le modèle surveillé (même run) ? Faux dans un registre de test."""
+    try:
+        return client.get_model_version(ref.model_name, ref.model_version).run_id == ref.run_id
+    except Exception:
+        return False
+
+
 def main(tracking_uri: str | None = None, log_dir: Path = LOG_DIR, out_dir: Path = REPORT_DIR,
-         use_mlflow: bool = True) -> dict:
-    ref = load_reference(tracking_uri)
+         use_mlflow: bool = True, champion_dir: str | Path | None = config.CHAMPION_DIR) -> dict:
+    ref = load_reference(tracking_uri, champion_dir=champion_dir)
     results = analyse(ref, log_dir)
     if not results:
         raise SystemExit(f"Aucun journal de scénario dans {log_dir} : lancez d'abord python -m monitoring.simulate")
     summary = write_outputs(results, ref, Path(out_dir))
     if use_mlflow:
-        summary["mlflow_run_id"] = log_to_mlflow(results, ref, Path(out_dir))
+        summary["mlflow_run_id"] = log_to_mlflow(results, ref, Path(out_dir), tracking_uri)
     summary["results"] = results
     return summary
 
@@ -216,8 +238,9 @@ if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser()
     ap.add_argument("--no-mlflow", action="store_true")
+    ap.add_argument("--registry", action="store_true", help="référence du champion du registre MLflow")
     a = ap.parse_args()
-    s = main(use_mlflow=not a.no_mlflow)
+    s = main(use_mlflow=not a.no_mlflow, champion_dir=None if a.registry else config.CHAMPION_DIR)
     print(f"Modèle surveillé : {s['model']['name']} v{s['model']['version']} (run {s['model']['run_id'][:8]})")
     rows = []
     for name, r in s["results"].items():

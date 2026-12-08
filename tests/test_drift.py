@@ -2,15 +2,14 @@
 from __future__ import annotations
 
 import json
-import os
-import warnings
 
 import mlflow
 import numpy as np
 import pandas as pd
 import pytest
 
-from credit_xai.data import CATEGORICAL
+from credit_xai import config
+from credit_xai.data import CATEGORICAL, FEATURES, load_credit, split
 from credit_xai.drift import (
     PSI_DRIFT,
     PSI_STABLE,
@@ -23,7 +22,7 @@ from credit_xai.drift import (
     quantile_edges,
 )
 from credit_xai.explain import shap_values
-from monitoring.common import IMPORTANT_FEATURE, SCENARIOS, make_batch, pick_unimportant
+from monitoring.common import IMPORTANT_FEATURE, SCENARIOS, UNIMPORTANT_FEATURE, load_reference, make_batch
 
 
 # --------------------------------------------------------------------------- PSI unitaires
@@ -96,18 +95,26 @@ def test_floor_raises_alert_threshold_in_summary(toy_reference):
     assert r["noise_floor"] == floor
 
 
-# --------------------------------------------------------------------------- scénarios (modèle entraîné)
+# --------------------------------------------------------------------------- scénarios (champion versionné)
+# Le champion figé dans models/champion/ est identique sur toutes les plateformes : un modèle réentraîné ne l'est
+# pas (XGBoost Windows ≠ Linux), donc les attentes de dérive se vérifient sur ce modèle-là.
 @pytest.fixture(scope="module")
-def scenario_results(trained):
-    pipe, expl, s = trained["pipeline"], trained["explainer"], trained["split"]
-    ref_shap, _ = shap_values(pipe, expl, s.X_train)
-    floor = noise_floor(s.X_train, ref_shap, len(s.X_test), CATEGORICAL)
-    unimportant, qualified = pick_unimportant(pipe, expl, s.X_test, s.X_train)
-    out = {"_unimportant": unimportant, "_qualified": qualified}
+def champion():
+    inner = mlflow.pyfunc.load_model(str(config.CHAMPION_DIR / "model")).unwrap_python_model()
+    return inner, load_reference(champion_dir=config.CHAMPION_DIR)
+
+
+@pytest.fixture(scope="module")
+def scenario_results(champion):
+    inner, ref = champion
+    X, y = load_credit()
+    X_test = split(X[FEATURES], y).X_test
+    floor = noise_floor(ref.inputs, ref.shap, len(X_test), CATEGORICAL)
+    out = {}
     for name in SCENARIOS:
-        batch = make_batch(name, s.X_test, unimportant=unimportant, reference=s.X_train)
-        cur_shap, _ = shap_values(pipe, expl, batch)
-        out[name] = drift_summary(s.X_train, batch, ref_shap, cur_shap, CATEGORICAL, floor=floor)
+        batch = make_batch(name, X_test)
+        cur_shap, _ = shap_values(inner.pipeline, inner.explainer, batch)
+        out[name] = drift_summary(ref.inputs, batch, ref.shap, cur_shap, CATEGORICAL, floor=floor)
     return out
 
 
@@ -135,49 +142,28 @@ def test_drift_on_important_feature_moves_inputs_and_explanations(scenario_resul
 
 
 def test_drift_on_unimportant_feature_leaves_explanations_stable(scenario_results):
-    r, f = scenario_results["drift_unimportant"], scenario_results["_unimportant"]
+    r = scenario_results["drift_unimportant"]
     t = r["table"]
-    assert t.loc[f, "psi_input"] > PSI_DRIFT
-    if not scenario_results["_qualified"]:
-        # modèle (autre plateforme) où aucune variable ne dérive sans bouger les SHAP : effet nettement moindre
-        assert r["status_input"] == "dérive"
-        assert r["max_psi_shap"] < scenario_results["drift_important"]["max_psi_shap"] / 3
-        warnings.warn(f"Aucune variable ne dérive sans déplacer les SHAP sur ce modèle ({f} retenue)", stacklevel=1)
-        return
-    assert t.loc[f, "psi_shap"] < PSI_STABLE
+    assert t.loc[UNIMPORTANT_FEATURE, "psi_input"] > PSI_DRIFT
+    assert t.loc[UNIMPORTANT_FEATURE, "psi_shap"] < PSI_STABLE
     assert r["max_psi_shap"] < PSI_STABLE
     assert r["status_input"] == "dérive" and r["status_shap"] == "stable"
-    # le PSI SHAP brut (sans largeur minimale) est au moins aussi alarmiste
-    assert t.loc[f, "psi_shap_raw"] >= t.loc[f, "psi_shap"]
+    # le PSI SHAP brut (sans largeur minimale) aurait signalé une fausse dérive d'explication
+    assert t.loc[UNIMPORTANT_FEATURE, "psi_shap_raw"] > PSI_DRIFT > t.loc[UNIMPORTANT_FEATURE, "psi_shap"]
 
 
-def test_unimportant_feature_is_really_unimportant(trained, scenario_results):
-    from monitoring.common import explanation_sensitivity
-
-    imp, f, s = trained["importance"], scenario_results["_unimportant"], trained["split"]
-    sens = explanation_sensitivity(trained["pipeline"], trained["explainer"], s.X_test, s.X_train)
-    if os.getenv("GITHUB_ACTIONS"):  # visible sans connexion dans les annotations du run
-        table = sens.round(3).to_string().replace("\n", "%0A")
-        print(f"::notice title=Sensibilité des explications (drift_unimportant)::{table}")
-    assert sens.loc[f, "psi_input"] > PSI_DRIFT
-    if scenario_results["_qualified"]:
-        assert sens.loc[f, "max_psi_shap"] < PSI_STABLE
-    # la même perturbation sur la variable importante déplace, elle, les explications
-    assert sens.loc[IMPORTANT_FEATURE, "max_psi_shap"] > PSI_DRIFT
-    assert sens.loc[f, "importance"] < sens.loc[IMPORTANT_FEATURE, "importance"] / 3
+def test_unimportant_feature_is_really_unimportant(champion):
+    imp = champion[1].shap.abs().mean().sort_values(ascending=False)
+    assert imp.index[-1] == UNIMPORTANT_FEATURE
     assert IMPORTANT_FEATURE in imp.index[:3]
 
 
-def test_unimportant_batch_respects_schema(trained):
-    from credit_xai.schema import CreditApplication
-    from monitoring.simulate import to_payload
-
-    s = trained["split"]
-    for f in ("existing_credits", "residence_since", "other_parties"):
-        batch = make_batch("drift_unimportant", s.X_test, unimportant=f, reference=s.X_train)
-        assert (batch[f].astype(str) != s.X_test[f].astype(str)).mean() > 0.3
-        for _, row in batch.head(50).iterrows():
-            CreditApplication(**to_payload(row))
+def test_versioned_champion_matches_its_registry_info(champion):
+    inner, ref = champion
+    info = json.loads((config.CHAMPION_DIR / "registry_info.json").read_text(encoding="utf-8"))
+    assert ref.model_version == info["version"] and ref.run_id == info["run_id"]
+    assert abs(inner.threshold - float(info["tags"]["threshold"])) < 1e-6
+    assert set(ref.shap.columns) == set(FEATURES) == set(ref.inputs.columns)
 
 
 # --------------------------------------------------------------------------- chaîne complète via l'API
@@ -186,36 +172,37 @@ def test_simulate_report_and_mlflow_run(trained, tmp_path):
     from monitoring.simulate import simulate
 
     log_dir, out_dir = tmp_path / "logs", tmp_path / "reports"
-    paths = simulate(n=20, tracking_uri=trained["tracking_uri"], log_dir=log_dir)
+    paths = simulate(n=20, tracking_uri=trained["tracking_uri"], log_dir=log_dir)  # champion versionné
     assert set(paths) == set(SCENARIOS)
     for p in paths.values():
         lines = p.read_text(encoding="utf-8").splitlines()
         assert len(lines) == 20 and "shap" in json.loads(lines[0])
 
+    # MLflow : suivi de test (le run de monitoring ne doit pas polluer mlflow.db du dépôt)
     summary = psi_report.main(tracking_uri=trained["tracking_uri"], log_dir=log_dir, out_dir=out_dir)
     for f in ("summary.json", "psi_heatmap.png", "importance_shift.png", *(f"psi_{s}.csv" for s in SCENARIOS)):
         assert (out_dir / f).exists(), f
     saved = json.loads((out_dir / "summary.json").read_text(encoding="utf-8"))
     assert set(saved["scenarios"]) == set(SCENARIOS)
-    assert pd.read_csv(out_dir / "psi_normal.csv").shape[0] == len(trained["importance"])
+    assert pd.read_csv(out_dir / "psi_normal.csv").shape[0] == len(FEATURES)
 
+    info = json.loads((config.CHAMPION_DIR / "registry_info.json").read_text(encoding="utf-8"))
     run = mlflow.MlflowClient(tracking_uri=trained["tracking_uri"]).get_run(summary["mlflow_run_id"])
     assert run.data.tags["run_type"] == "monitoring"
-    assert run.data.tags["monitored_run_id"] == summary["model"]["run_id"]
+    assert run.data.tags["monitored_run_id"] == summary["model"]["run_id"] == info["run_id"]
     assert "drift_important_max_psi_shap" in run.data.metrics
     for key in ("noise_floor_input_p95", "noise_floor_shap_p95", "alert_threshold_input", "alert_threshold_shap"):
         assert f"normal_{key}" in run.data.metrics
     assert saved["scenarios"]["normal"]["noise_floor"]["n"] == 20
 
 
-def test_evidently_report_inputs_and_shap(trained, tmp_path):
+def test_evidently_report_inputs_and_shap(tmp_path):
     from monitoring import evidently_report
     from monitoring.simulate import simulate
 
     log_dir = tmp_path / "logs"
-    simulate(scenarios=["drift_important"], n=40, tracking_uri=trained["tracking_uri"], log_dir=log_dir)
-    paths = evidently_report.main(tracking_uri=trained["tracking_uri"], log_dir=log_dir, out_dir=tmp_path,
-                                  scenarios=["drift_important"])
+    simulate(scenarios=["drift_important"], n=40, log_dir=log_dir)
+    paths = evidently_report.main(log_dir=log_dir, out_dir=tmp_path, scenarios=["drift_important"])
     html = paths["drift_important"].read_text(encoding="utf-8")
     assert "shap_duration" in html and "duration" in html  # entrées et SHAP dans le même rapport
     assert "Drifted Columns" in html

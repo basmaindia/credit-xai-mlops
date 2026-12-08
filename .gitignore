@@ -22,3 +22,6 @@ logs/
 .idea/
 Thumbs.db
 .DS_Store
+
+# Sujet du mini-projet (document de l’enseignant, non redistribué)
+*.pdf

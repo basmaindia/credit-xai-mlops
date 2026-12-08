@@ -161,9 +161,37 @@ notebooks/, report/         # EDA/SHAP, rapport + captures
   **p95 ≈ 130 ms**, p99 ≈ 170 ms.
 - MLflow 3.18 : `ModelVersion.version` est un **int**.
 
+### Reproductibilité : champion versionné (à citer dans le rapport)
+- ⚠ **Le modèle XGBoost entraîné n'est pas identique sous Windows et sous Linux**, à données, graine et versions
+  identiques (données OpenML vérifiées égales octet pour octet). Cause probable : les tirages `subsample` /
+  `colsample_bytree` passent par la bibliothèque standard C++ (distributions de `<random>` dont l'implémentation
+  diffère entre MSVC et libstdc++). Constaté en CI (Linux) : AUC proche, mais importances SHAP réordonnées
+  (`other_parties` dernière au lieu de `existing_credits`) et, sur le scénario `drift_unimportant`, une vraie
+  dérive des SHAP de `existing_credits` (PSI δ 0,44) que le modèle Windows n'a pas. Un même pipeline peut donc
+  produire, selon la machine, des modèles aux explications différentes : argument pour versionner l'artefact
+  servi plutôt que de le reconstruire.
+- **Décision** : le champion v4 (run `d1ac1a0c…`) est **figé et versionné** dans `models/champion/` (~1,3 Mo) :
+  `model/` (pyfunc : pipeline + TreeExplainer cloudpickle + config, avec sa copie du code `credit_xai`),
+  `registry_info.json` (version, run_id, model_id, tags figés hors `last_monitoring_*`, métriques cv_/test_),
+  `monitoring/` (références entrées + SHAP du train). Produit par `python scripts/export_model.py` (défaut
+  `--dst models/champion`) ; `config.CHAMPION_DIR`.
+- Utilisent CE modèle (identique partout) : tests de monitoring (`tests/test_drift.py`), `validate_explanations.py`,
+  `monitoring/simulate|psi_report|evidently_report` (option `--registry` pour le registre MLflow), la démo
+  (`scripts/demo_llm.ps1`, config `credit-api` de `.claude/launch.json` ; `credit-api-registry` sert le registre).
+  `create_app(..., registry_info=)` / `MODEL_URI` + `MODEL_REGISTRY_INFO`.
+- Le run de monitoring est logué dans le suivi MLflow courant ; métriques sur le LoggedModel et tags
+  `last_monitoring_*` sur la version **seulement si** ce suivi contient bien ce modèle (même `model_id`, même
+  `run_id`) — pas dans un registre de test ou de CI.
+- **L'entraînement en CI reste**, mais ne vérifie que des invariants (`scripts/check_training.py`, + test
+  `test_training_invariants`) : AUC CV moyenne ≥ 0,75, additivité (métrique du run + test + préchauffage),
+  SHAP embarqués = TreeExplainer recréé et 6 contrôles de démarrage, promotion tracée (alias + tag).
+  Plus de critère affaibli ni de choix dynamique de variable (essayés puis retirés).
+- Le sujet PDF n'est plus versionné (`*.pdf` ignoré) ; il reste présent dans l'historique git antérieur.
+
 ### Monitoring (`credit_xai/drift.py`, `monitoring/`)
-- Référence = entrées + SHAP du **train** consignés dans le run du champion (`monitoring/*.parquet`), chargés
-  depuis MLflow via l'alias `champion`.
+- Référence = entrées + SHAP du **train** consignés dans le run du champion (`monitoring/*.parquet`) ; lus par
+  défaut dans le champion versionné `models/champion/monitoring/`, ou depuis MLflow via l'alias `champion`
+  (`--registry`).
 - PSI : déciles de la référence (bornes dédoublonnées), epsilon 1e-6 ; catégorielles → fréquences par modalité.
   Seuils : < 0,1 stable · 0,1–0,25 modéré · > 0,25 dérive significative.
 - PSI sur les **entrées** et sur les **valeurs SHAP** par variable + **Spearman** des importances mean|SHAP|
@@ -179,19 +207,7 @@ notebooks/, report/         # EDA/SHAP, rapport + captures
   1. `normal` : test tel quel ;
   2. `drift_important` : `duration` + 12 mois (2ᵉ variable par importance) ;
   3. `drift_unimportant` : 70 % des dossiers à ≥ 3 crédits (`existing_credits`, dernière par importance).
-  ⚠ **Le modèle XGBoost n'est pas identique Windows / Linux** (mêmes données, même graine : les tirages
-  subsample/colsample passent par la bibliothèque standard C++, MSVC ≠ libstdc++). Constaté en CI : sur le modèle
-  Linux, `existing_credits` n'est plus la moins importante et ses SHAP dérivent (PSI δ 0,44) : une vraie dérive
-  d'explication pour ce modèle. L'étendue SHAP p1–p99 de la référence ne suffit pas (≥ 3 crédits = ~3 % des
-  dossiers, hors étendue). → la variable du scénario 3 est **mesurée** sur le modèle surveillé :
-  `common.pick_unimportant` : la moins importante des variables dont la perturbation fait dériver l'entrée
-  (PSI > 0,25) sans qu'aucun PSI SHAP δ ne dépasse 0,1 (mêmes métriques que le monitoring ; la moyenne |ΔSHAP|
-  ne suffit pas : SHAP en amas). v4 Windows : seule `existing_credits` convient → lot strictement identique. Si aucune variable ne convient
-  (modèle d'une autre plateforme) : la moins perturbatrice est retenue, critère affaibli (entrées en dérive, PSI SHAP
-  max < 1/3 de drift_important), avertissement + note dans la validation ; table de sensibilité en annotation CI.
-  Perturbation
-  numérique max(x, p75) + max(1, IQR) bornée par le schéma, catégorielle → modalité la plus rare.
-  `simulate` écrit la variable retenue dans `scenarios.json`.
+  Ces scénarios s'appliquent au **champion versionné** `models/champion/` (voir « Reproductibilité »).
 - `monitoring/psi_report.py` : CSV par scénario, `summary.json`, `psi_heatmap.png` (entrées vs SHAP, bleu
   séquentiel en 3 classes aux seuils), `importance_shift.png` ; run MLflow `monitoring-v<version>` dans
   l'expérience **`credit-risk-monitoring`** (tags `monitored_model_version`/`monitored_run_id`, métriques par
@@ -251,7 +267,8 @@ notebooks/, report/         # EDA/SHAP, rapport + captures
 
 ### CI / Docker
 - `.github/workflows/ci.yml`, job **test** (Python 3.11, cache pip, cache `data/`, `LLM_ENABLED=0`) : ruff →
-  `train.py` → pytest → `scripts/validate_explanations.py` (contrôles de démarrage, additivité test 1e-4, SHAP
+  `train.py` → `scripts/check_training.py` (invariants) → pytest (échecs publiés en annotations, lisibles sans
+  connexion) → `scripts/validate_explanations.py` sur le champion versionné (contrôles de démarrage, additivité test 1e-4, SHAP
   embarqués = TreeExplainer recréé, top-3 trié/cohérent/stable, statuts attendus des 3 scénarios avec plancher ;
   sortie ≠ 0 si échec, tableau dans `$GITHUB_STEP_SUMMARY`) → simulate + evidently_report + psi_report → artefacts.
   Job **docker** (needs test) : buildx (cache gha), conteneur sans volume, `/health`, `/predict`, `/explain/text`,

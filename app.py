@@ -29,11 +29,13 @@ def create_app(
     tracking_uri: str | None = None,
     log_path: str | None = None,
     llm_enabled: bool | None = None,
+    registry_info: str | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         uri = model_uri or os.getenv("MODEL_URI", config.MODEL_URI)
-        service = CreditRiskService(uri, tracking_uri or os.getenv("MLFLOW_TRACKING_URI", config.TRACKING_URI))
+        service = CreditRiskService(uri, tracking_uri or os.getenv("MLFLOW_TRACKING_URI", config.TRACKING_URI),
+                                    registry_info=registry_info)
         if not service.model_explainer_match:
             raise RuntimeError(f"Modèle et explainer incohérents, démarrage refusé : {service.checks}")
         app.state.service = service

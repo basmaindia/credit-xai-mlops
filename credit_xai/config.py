@@ -15,6 +15,10 @@ EXPERIMENT_NAME = "credit-risk-xai"
 MODEL_NAME = "credit-risk"
 CHAMPION_ALIAS = "champion"
 MODEL_URI = os.getenv("MODEL_URI", f"models:/{MODEL_NAME}@{CHAMPION_ALIAS}")
+# Champion figé et versionné dans le dépôt (scripts/export_model.py) : modèle + explainer, registry_info.json,
+# références du train. Utilisé par le monitoring, les tests, la validation et la démo : identique sur toutes les
+# plateformes, contrairement à un réentraînement (XGBoost Windows ≠ Linux, voir CLAUDE.md).
+CHAMPION_DIR = ROOT / "models" / "champion"
 
 SEED = 42
 

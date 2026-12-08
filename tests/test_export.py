@@ -1,4 +1,5 @@
-"""Export du champion (image Docker) et script de validation des explications (étape CI)."""
+"""Export du champion (image Docker, models/champion/), validation des explications et invariants
+d'entraînement (étapes CI)."""
 from __future__ import annotations
 
 import json
@@ -34,12 +35,24 @@ def test_exported_model_is_served_without_mlflow_db(trained, tmp_path, monkeypat
     assert not missing_db.exists()  # aucune base MLflow créée ni requise
 
 
-def test_validate_explanations_passes(trained):
+def test_validate_explanations_passes():
+    """Validation complète sur le champion versionné (mêmes résultats sur toutes les plateformes)."""
     from scripts.validate_explanations import markdown, run
 
-    results = run(MODEL_URI, trained["tracking_uri"])
+    results = run()
     assert [r for r in results if not r["ok"]] == []
     names = {r["check"].split(" (")[0] for r in results}
     assert {"Additivité SHAP", "Correspondance modèle / explainer", "Top-3 trié, cohérent et stable",
             "Dérive — normal", "Dérive — drift_important", "Dérive — drift_unimportant"} <= names
     assert markdown(results).count("✅") == len(results)
+
+
+def test_training_invariants(trained):
+    """Le modèle réentraîné (différent selon la plateforme) respecte les invariants vérifiés en CI."""
+    from scripts.check_training import markdown, run
+
+    results = run(trained["tracking_uri"], MODEL_URI)
+    assert [r for r in results if not r["ok"]] == []
+    assert {r["check"] for r in results} == {"AUC CV ≥ 0,75", "Additivité SHAP", "Correspondance modèle / explainer",
+                                           "Promotion tracée"}
+    assert markdown(results).count("✅") == 4

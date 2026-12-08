@@ -42,9 +42,29 @@ Autres commandes utiles :
 |---|---|
 | Interface MLflow | `mlflow ui --backend-store-uri sqlite:///mlflow.db` |
 | Tests | `pip install -r requirements-dev.txt` puis `pytest` et `ruff check .` |
-| Validation des explications | `python scripts/validate_explanations.py` |
-| Monitoring (3 scénarios) | `python -m monitoring.simulate`, puis `python -m monitoring.evidently_report`, puis `python -m monitoring.psi_report` |
+| Validation des explications (champion versionné) | `python scripts/validate_explanations.py` |
+| Invariants du dernier entraînement | `python scripts/check_training.py` |
+| Monitoring (3 scénarios, champion versionné) | `python -m monitoring.simulate`, puis `python -m monitoring.evidently_report`, puis `python -m monitoring.psi_report` (ajouter `--registry` pour le champion du registre MLflow) |
+| API sur le champion versionné, sans `train.py` | `$env:MODEL_URI="models/champion/model"; $env:MODEL_REGISTRY_INFO="models/champion/registry_info.json"; uvicorn app:app --port 8000` |
 | Démo LLM (Windows, Ollama) | `powershell -File scripts/demo_llm.ps1` |
+
+### Reproductibilité : un champion versionné
+
+Le modèle XGBoost entraîné par `train.py` n'est **pas identique sous Windows et sous Linux**, avec pourtant les
+mêmes données, la même graine et les mêmes versions. Les tirages `subsample` / `colsample` passent par la
+bibliothèque standard C++, dont l'implémentation diffère d'un système à l'autre. Les performances restent proches,
+mais les explications changent : sur le modèle Linux, l'ordre des importances SHAP n'est pas le même.
+
+Le champion v4 est donc **figé dans [`models/champion/`](models/champion/)**, soit environ 1,3 Mo produits par
+`scripts/export_model.py`. Le dossier contient :
+
+- le pyfunc (pipeline et `TreeExplainer`) ;
+- `registry_info.json` (version, run, tags, métriques) ;
+- les références du train pour le monitoring.
+
+Les tests de monitoring, la validation des explications, le monitoring et la démo utilisent ce modèle : leurs
+résultats sont identiques sur toutes les plateformes. L'entraînement reste exécuté en CI, mais on n'en vérifie que
+des invariants.
 
 ---
 
@@ -279,24 +299,30 @@ du candidat et du champion est consignée, avec une alerte si elle passe sous 0,
 
 ## Tests et intégration continue
 
-`pytest` regroupe 72 tests, plus 1 `xfail` qui documente le bug SHAP.
+`pytest` regroupe 74 tests, plus 1 `xfail` qui documente le bug SHAP.
 
 | Domaine | Ce qui est testé |
 |---|---|
 | SHAP | Additivité (tolérance 1e-4) ; égalité des SHAP après rechargement du pyfunc depuis le registre. |
 | API | Top-3 trié et stable ; schéma de l'API et refus des attributs sensibles. |
 | Gouvernance | Règles de seuil et de promotion. |
-| Dérive | PSI ≈ 0 sans dérive et > 0,25 avec dérive ; plancher de bruit. |
+| Dérive | PSI ≈ 0 sans dérive et > 0,25 avec dérive ; plancher de bruit ; les 3 scénarios sur le champion versionné. |
 | LLM | Contrôle de fidélité (le LLM est simulé). |
 | Rapports | Génération d'un rapport Evidently. |
 | Export | Service du modèle exporté sans `mlflow.db`. |
+| Entraînement | Invariants du modèle réentraîné : AUC CV ≥ 0,75, additivité, correspondance modèle / explainer, promotion. |
 
 Le workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) enchaîne deux jobs.
 
-1. **test** (Python 3.11 avec cache pip) : `ruff`, puis `train.py`, puis `pytest` sans Ollama. Viennent ensuite
-   `scripts/validate_explanations.py` (additivité, correspondance modèle / explainer, top-3, PSI des 3
-   scénarios) et la simulation de monitoring avec les rapports Evidently et PSI. Les rapports sont publiés en
-   artefacts et le résumé apparaît dans la page du run.
+1. **test** (Python 3.11 avec cache pip), dans cet ordre :
+   - `ruff` ;
+   - `train.py`, puis `scripts/check_training.py`, qui vérifie les invariants du modèle réentraîné ;
+   - `pytest` sans Ollama ; les échecs sont publiés en annotations ;
+   - `scripts/validate_explanations.py` sur le champion versionné (additivité, correspondance modèle / explainer,
+     top-3, PSI des 3 scénarios) ;
+   - la simulation de monitoring, avec les rapports Evidently et PSI.
+
+   Les rapports sont publiés en artefacts, et le résumé apparaît dans la page du run.
 2. **docker** : `docker build` multi-étapes, démarrage du conteneur sans volume ni `mlflow.db`, puis appels à
    `/health`, `/predict` et `/explain/text`, et vérification du `422` sur un attribut sensible.
 
@@ -317,9 +343,11 @@ train.py                  entraînement, SHAP, MLflow, registre, promotion
 app.py                    API FastAPI (factory create_app)
 credit_xai/               config, données, pipeline, SHAP, pyfunc, gouvernance, dérive (PSI, plancher),
                           service, schéma, narrateur LLM + contrôle de fidélité
+models/champion/          champion v4 figé : pyfunc (modèle + explainer), registry_info.json, références
 monitoring/               simulate.py, psi_report.py, evidently_report.py, reports/
-scripts/                  validate_explanations.py, export_model.py, demo_requests.py, demo_llm.ps1, checks/
-tests/                    tests pytest (SHAP, API, gouvernance, dérive, fidélité, export)
+scripts/                  validate_explanations.py, check_training.py, export_model.py, demo_requests.py,
+                          demo_llm.ps1, checks/
+tests/                    tests pytest (SHAP, API, gouvernance, dérive, fidélité, export, entraînement)
 docs/                     captures d'écran
 Dockerfile, .dockerignore, requirements*.txt, pyproject.toml, .github/workflows/ci.yml
 ```

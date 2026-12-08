@@ -1,4 +1,10 @@
-"""Outils communs au monitoring : scénarios, référence du champion (MLflow), lecture des journaux."""
+"""Outils communs au monitoring : scénarios, référence du champion, lecture des journaux.
+
+Par défaut, le monitoring (et les tests, la validation des explications, la démo) utilise le champion **versionné
+dans le dépôt** (`models/champion/` : pyfunc modèle + explainer, registry_info.json, références du train). Le
+modèle XGBoost entraîné n'est pas identique d'une plateforme à l'autre (voir CLAUDE.md) ; ce champion figé l'est.
+La lecture depuis le registre MLflow (`models:/credit-risk@champion`) reste possible (`champion_dir=None`).
+"""
 from __future__ import annotations
 
 import json
@@ -10,8 +16,7 @@ import numpy as np
 import pandas as pd
 
 from credit_xai import config
-from credit_xai.data import CATEGORICAL, FEATURES, normalize
-from credit_xai.schema import CreditApplication
+from credit_xai.data import FEATURES, normalize
 
 LOG_DIR = config.LOG_DIR / "monitoring"
 REPORT_DIR = config.ROOT / "monitoring" / "reports"
@@ -22,68 +27,14 @@ SCENARIOS = {
     "normal": "Lot de production sans dérive : les 200 dossiers du jeu de test, tels quels.",
     "drift_important": "Dérive d'une variable importante : durée des crédits allongée de 12 mois "
                        "(duration, 2e variable par importance SHAP).",
-    "drift_unimportant": "Dérive d'une variable peu importante : 70 % des dossiers déplacés vers le haut de la "
-                         "distribution (numérique) ou vers la modalité la plus rare (catégorielle) de la variable "
-                         "dont la contribution SHAP varie le moins (existing_credits pour le champion v4 : au moins "
-                         "3 crédits dans la banque).",
+    "drift_unimportant": "Dérive d'une variable peu importante : 70 % des dossiers déclarent au moins 3 crédits "
+                         "dans la banque (existing_credits, dernière variable par importance SHAP).",
 }
 IMPORTANT_FEATURE = "duration"
-# Variable « peu importante » du champion v4 (entraîné sous Windows). Le modèle n'est PAS identique d'une
-# plateforme à l'autre (tirages subsample/colsample de XGBoost via la bibliothèque standard C++) : les scénarios
-# choisissent donc la variable à partir du modèle surveillé (least_sensitive_feature).
 UNIMPORTANT_FEATURE = "existing_credits"
 
 
-def explanation_sensitivity(pipeline, explainer, X: pd.DataFrame, reference: pd.DataFrame) -> pd.DataFrame:
-    """Pour chaque variable f, effet de la perturbation drift_unimportant appliquée à f, mesuré avec les métriques
-    du monitoring : PSI de l'entrée f, PSI SHAP (largeur δ) maximal sur toutes les variables, et importance de f
-    (mean|SHAP| de la référence). Mesuré, pas supposé : une variable rare dans la référence (≥ 3 crédits) peut
-    peser une fois décalée, et le modèle change d'une plateforme à l'autre."""
-    from credit_xai.data import CATEGORICAL as CAT
-    from credit_xai.drift import SHAP_MIN_WIDTH, psi_frame
-    from credit_xai.explain import shap_values
-
-    ref_shap, _ = shap_values(pipeline, explainer, reference)
-    rows = {}
-    for f in FEATURES:
-        batch = make_batch("drift_unimportant", X, unimportant=f, reference=reference)
-        moved, _ = shap_values(pipeline, explainer, batch)
-        rows[f] = {
-            "psi_input": float(psi_frame(reference[[f]], batch[[f]], CAT).iloc[0]),
-            "max_psi_shap": float(psi_frame(ref_shap, moved, min_width=SHAP_MIN_WIDTH).max()),
-            "importance": float(ref_shap[f].abs().mean()),
-        }
-    return pd.DataFrame(rows).T.sort_values("importance")
-
-
-def pick_unimportant(pipeline, explainer, X: pd.DataFrame, reference: pd.DataFrame) -> tuple[str, bool]:
-    """Variable du scénario drift_unimportant : la moins importante parmi celles dont la dérive simulée est nette
-    sur l'entrée (PSI > 0,25) sans déplacer matériellement aucune explication (PSI SHAP max < 0,1) → (f, True).
-    Champion v4 : existing_credits. Si aucune ne convient sur ce modèle : celle dont la dérive bouge le moins
-    les SHAP → (f, False), et le scénario ne peut plus promettre des explications stables."""
-    from credit_xai.drift import PSI_DRIFT, PSI_STABLE
-
-    s = explanation_sensitivity(pipeline, explainer, X, reference)
-    ok = s[(s["psi_input"] > PSI_DRIFT) & (s["max_psi_shap"] < PSI_STABLE)]
-    if len(ok):
-        return str(ok.index[0]), True
-    return str(s.loc[s["psi_input"] > PSI_DRIFT, "max_psi_shap"].idxmin()), False
-
-
-def least_sensitive_feature(pipeline, explainer, X: pd.DataFrame, reference: pd.DataFrame) -> str:
-    return pick_unimportant(pipeline, explainer, X, reference)[0]
-
-
-def _upper_bound(feature: str) -> float:
-    for m in CreditApplication.model_fields[feature].metadata:
-        if getattr(m, "le", None) is not None:
-            return float(m.le)
-    return np.inf
-
-
-def make_batch(scenario: str, X_test: pd.DataFrame, seed: int = config.SEED,
-               unimportant: str = UNIMPORTANT_FEATURE, reference: pd.DataFrame | None = None) -> pd.DataFrame:
-    """Lot du scénario. `unimportant` / `reference` (entrées du train) paramètrent drift_unimportant."""
+def make_batch(scenario: str, X_test: pd.DataFrame, seed: int = config.SEED) -> pd.DataFrame:
     rng = np.random.default_rng(seed)
     b = X_test.copy()
     if scenario == "normal":
@@ -92,16 +43,8 @@ def make_batch(scenario: str, X_test: pd.DataFrame, seed: int = config.SEED,
         b[IMPORTANT_FEATURE] = b[IMPORTANT_FEATURE] + 12
         return b
     if scenario == "drift_unimportant":
-        ref = (reference if reference is not None else X_test)[unimportant]
         hit = rng.random(len(b)) < 0.7
-        if unimportant in CATEGORICAL:  # vers la modalité la plus rare de la référence
-            rarest = ref.astype(str).value_counts().idxmin()
-            b[unimportant] = np.where(hit, rarest, b[unimportant].astype(str))
-        else:  # vers le haut : max(x, p75) + max(1, IQR) — pour existing_credits : max(x, 2) + 1
-            q25, q75 = ref.quantile([0.25, 0.75])
-            shifted = np.minimum(np.maximum(b[unimportant], q75) + max(1.0, float(q75 - q25)),
-                                 _upper_bound(unimportant))
-            b[unimportant] = np.where(hit, shifted, b[unimportant])
+        b[UNIMPORTANT_FEATURE] = np.where(hit, np.maximum(b[UNIMPORTANT_FEATURE], 2) + 1, b[UNIMPORTANT_FEATURE])
         return b
     raise ValueError(f"Scénario inconnu : {scenario}")
 
@@ -114,10 +57,25 @@ class Reference:
     model_id: str | None
     inputs: pd.DataFrame
     shap: pd.DataFrame
+    source: str = "registry"
 
 
-def load_reference(tracking_uri: str | None = None, model_uri: str | None = None) -> Reference:
-    """Référence de monitoring (entrées + SHAP du train) consignée dans le run du modèle champion."""
+def load_reference(tracking_uri: str | None = None, model_uri: str | None = None,
+                   champion_dir: str | Path | None = config.CHAMPION_DIR) -> Reference:
+    """Référence de monitoring (entrées + SHAP du train) du champion : dossier versionné (défaut) ou registre."""
+    if champion_dir is not None:
+        d = Path(champion_dir)
+        info = json.loads((d / "registry_info.json").read_text(encoding="utf-8"))
+        return Reference(
+            model_name=info["name"],
+            model_version=str(info["version"]),
+            run_id=info["run_id"],
+            model_id=info.get("model_id"),
+            inputs=normalize(pd.read_parquet(d / "monitoring" / "inputs_reference.parquet")),
+            shap=pd.read_parquet(d / "monitoring" / "shap_reference.parquet")[FEATURES],
+            source=f"versionné ({d.name})",
+        )
+
     mlflow.set_tracking_uri(tracking_uri or config.TRACKING_URI)
     client = mlflow.MlflowClient()
     name, alias = (model_uri or config.MODEL_URI).removeprefix("models:/").split("@")
@@ -126,23 +84,33 @@ def load_reference(tracking_uri: str | None = None, model_uri: str | None = None
     def art(path: str) -> pd.DataFrame:
         return pd.read_parquet(mlflow.artifacts.download_artifacts(run_id=mv.run_id, artifact_path=path))
 
-    # MLflow 3.18 : ModelVersion.model_id peut être vide → retrouver le LoggedModel pyfunc par son run source
-    model_id = getattr(mv, "model_id", None)
-    if not model_id:
-        found = mlflow.search_logged_models(
-            experiment_ids=[client.get_run(mv.run_id).info.experiment_id],
-            filter_string=f"source_run_id = '{mv.run_id}' AND name = 'credit_risk'", output_format="list"
-        )
-        model_id = found[0].model_id if found else None
-
     return Reference(
         model_name=name,
         model_version=str(mv.version),
         run_id=mv.run_id,
-        model_id=model_id,
+        model_id=logged_model_id(client, mv.run_id, getattr(mv, "model_id", None)),
         inputs=normalize(art("monitoring/inputs_reference.parquet")),
         shap=art("monitoring/shap_reference.parquet")[FEATURES],
     )
+
+
+def logged_model_id(client: mlflow.MlflowClient, run_id: str, model_id: str | None = None) -> str | None:
+    """MLflow 3.18 : ModelVersion.model_id peut être vide → retrouver le LoggedModel pyfunc par son run source."""
+    if model_id:
+        return model_id
+    found = mlflow.search_logged_models(
+        experiment_ids=[client.get_run(run_id).info.experiment_id],
+        filter_string=f"source_run_id = '{run_id}' AND name = 'credit_risk'", output_format="list"
+    )
+    return found[0].model_id if found else None
+
+
+def champion_model_args(champion_dir: str | Path | None = config.CHAMPION_DIR) -> dict:
+    """Arguments de create_app / CreditRiskService pour servir le champion versionné (ou le registre si None)."""
+    if champion_dir is None:
+        return {}
+    d = Path(champion_dir)
+    return {"model_uri": str(d / "model"), "registry_info": str(d / "registry_info.json")}
 
 
 def read_log(path: str | Path) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:

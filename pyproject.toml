@@ -6,6 +6,7 @@ requires-python = ">=3.11"
 [tool.ruff]
 line-length = 120
 target-version = "py311"
+extend-exclude = ["models"]  # champion versionné : copie du code du modèle, figée à l'export
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "W", "B", "UP"]
