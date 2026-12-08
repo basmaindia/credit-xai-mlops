@@ -17,6 +17,7 @@ import pandas as pd
 
 from credit_xai import config
 from credit_xai.data import FEATURES, normalize
+from credit_xai.service import logged_model_id
 
 LOG_DIR = config.LOG_DIR / "monitoring"
 REPORT_DIR = config.ROOT / "monitoring" / "reports"
@@ -92,17 +93,6 @@ def load_reference(tracking_uri: str | None = None, model_uri: str | None = None
         inputs=normalize(art("monitoring/inputs_reference.parquet")),
         shap=art("monitoring/shap_reference.parquet")[FEATURES],
     )
-
-
-def logged_model_id(client: mlflow.MlflowClient, run_id: str, model_id: str | None = None) -> str | None:
-    """MLflow 3.18 : ModelVersion.model_id peut être vide → retrouver le LoggedModel pyfunc par son run source."""
-    if model_id:
-        return model_id
-    found = mlflow.search_logged_models(
-        experiment_ids=[client.get_run(run_id).info.experiment_id],
-        filter_string=f"source_run_id = '{run_id}' AND name = 'credit_risk'", output_format="list"
-    )
-    return found[0].model_id if found else None
 
 
 def champion_model_args(champion_dir: str | Path | None = config.CHAMPION_DIR) -> dict:

@@ -42,6 +42,17 @@ def load_registry_info(path: str | Path) -> SimpleNamespace:
     return SimpleNamespace(version=info["version"], run_id=info["run_id"], tags=info.get("tags", {}))
 
 
+def logged_model_id(client: mlflow.MlflowClient, run_id: str, model_id: str | None = None) -> str | None:
+    """MLflow 3.18 : ModelVersion.model_id peut être vide → retrouver le LoggedModel pyfunc par son run source."""
+    if model_id:
+        return model_id
+    found = mlflow.search_logged_models(
+        experiment_ids=[client.get_run(run_id).info.experiment_id],
+        filter_string=f"source_run_id = '{run_id}' AND name = 'credit_risk'", output_format="list"
+    )
+    return found[0].model_id if found else None
+
+
 class PredictionLogger:
     """Journal JSONL des prédictions (une ligne par prédiction), lu par monitoring/."""
 

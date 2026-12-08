@@ -23,8 +23,7 @@ if str(ROOT) not in sys.path:
 import mlflow  # noqa: E402
 
 from credit_xai import config  # noqa: E402
-from credit_xai.service import resolve_version  # noqa: E402
-from monitoring.common import logged_model_id  # noqa: E402
+from credit_xai.service import logged_model_id, resolve_version  # noqa: E402
 
 
 def make_portable(model_dir: Path) -> None:
