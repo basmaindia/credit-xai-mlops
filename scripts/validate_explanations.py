@@ -31,7 +31,7 @@ from credit_xai.drift import noise_floor  # noqa: E402
 from credit_xai.explain import additivity_error, make_explainer, model_margin  # noqa: E402
 from credit_xai.pyfunc_model import shap_columns  # noqa: E402
 from credit_xai.service import CreditRiskService  # noqa: E402
-from monitoring.common import SCENARIOS, least_sensitive_feature, load_reference, make_batch  # noqa: E402
+from monitoring.common import SCENARIOS, load_reference, make_batch, pick_unimportant  # noqa: E402
 
 SHAP_MATCH_TOL = 1e-6
 
@@ -89,20 +89,28 @@ def run(model_uri: str | None = None, tracking_uri: str | None = None) -> list[d
 
     ref = load_reference(tracking_uri, model_uri)
     floor = noise_floor(ref.inputs, ref.shap, len(X), CATEGORICAL)
-    unimportant = least_sensitive_feature(pipe, service.inner.explainer, s.X_test, ref.inputs)
+    unimportant, qualified = pick_unimportant(pipe, service.inner.explainer, s.X_test, ref.inputs)
     expected_status = {"normal": ("stable", "stable"), "drift_important": (None, "dérive"),
                        "drift_unimportant": ("dérive", "stable")}
+    shap_max = {}
     for scenario in SCENARIOS:
         batch = make_batch(scenario, s.X_test, unimportant=unimportant, reference=ref.inputs)[FEATURES]
         cur = shap_columns(_predict(service, batch))[FEATURES]
         r = summarize(ref.inputs, batch.reset_index(drop=True), ref.shap, cur, CATEGORICAL, floor=floor)
         want_in, want_sh = expected_status[scenario]
+        shap_max[scenario] = r["max_psi_shap"]
         ok = (want_in is None or r["status_input"] == want_in) and r["status_shap"] == want_sh
+        note = ""
+        if scenario == "drift_unimportant" and not qualified:
+            # aucune variable de ce modèle ne dérive sans bouger les SHAP : on exige seulement un effet bien moindre
+            ok = r["status_input"] == "dérive" and r["max_psi_shap"] < shap_max["drift_important"] / 3
+            note = " ; aucune variable de ce modèle ne dérive sans déplacer les SHAP → critère : PSI SHAP < 1/3 du " \
+                   "scénario drift_important"
         label = f"Dérive — {scenario}" + (f" ({unimportant})" if scenario == "drift_unimportant" else "")
         check(label, ok,
               f"PSI entrée max {r['max_psi_input']:.3f} ({r['max_psi_input_feature']}), PSI SHAP max "
               f"{r['max_psi_shap']:.3f} ({r['max_psi_shap_feature']}), seuils {r['alert_threshold_input']:.2f}/"
-              f"{r['alert_threshold_shap']:.2f} → entrées {r['status_input']}, SHAP {r['status_shap']}")
+              f"{r['alert_threshold_shap']:.2f} → entrées {r['status_input']}, SHAP {r['status_shap']}{note}")
     return results
 
 

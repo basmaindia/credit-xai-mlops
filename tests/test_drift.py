@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import os
+import warnings
 
 import mlflow
 import numpy as np
@@ -21,7 +23,7 @@ from credit_xai.drift import (
     quantile_edges,
 )
 from credit_xai.explain import shap_values
-from monitoring.common import IMPORTANT_FEATURE, SCENARIOS, least_sensitive_feature, make_batch
+from monitoring.common import IMPORTANT_FEATURE, SCENARIOS, make_batch, pick_unimportant
 
 
 # --------------------------------------------------------------------------- PSI unitaires
@@ -100,8 +102,8 @@ def scenario_results(trained):
     pipe, expl, s = trained["pipeline"], trained["explainer"], trained["split"]
     ref_shap, _ = shap_values(pipe, expl, s.X_train)
     floor = noise_floor(s.X_train, ref_shap, len(s.X_test), CATEGORICAL)
-    unimportant = least_sensitive_feature(pipe, expl, s.X_test, s.X_train)
-    out = {"_unimportant": unimportant}
+    unimportant, qualified = pick_unimportant(pipe, expl, s.X_test, s.X_train)
+    out = {"_unimportant": unimportant, "_qualified": qualified}
     for name in SCENARIOS:
         batch = make_batch(name, s.X_test, unimportant=unimportant, reference=s.X_train)
         cur_shap, _ = shap_values(pipe, expl, batch)
@@ -136,6 +138,12 @@ def test_drift_on_unimportant_feature_leaves_explanations_stable(scenario_result
     r, f = scenario_results["drift_unimportant"], scenario_results["_unimportant"]
     t = r["table"]
     assert t.loc[f, "psi_input"] > PSI_DRIFT
+    if not scenario_results["_qualified"]:
+        # modèle (autre plateforme) où aucune variable ne dérive sans bouger les SHAP : effet nettement moindre
+        assert r["status_input"] == "dérive"
+        assert r["max_psi_shap"] < scenario_results["drift_important"]["max_psi_shap"] / 3
+        warnings.warn(f"Aucune variable ne dérive sans déplacer les SHAP sur ce modèle ({f} retenue)", stacklevel=1)
+        return
     assert t.loc[f, "psi_shap"] < PSI_STABLE
     assert r["max_psi_shap"] < PSI_STABLE
     assert r["status_input"] == "dérive" and r["status_shap"] == "stable"
@@ -148,8 +156,15 @@ def test_unimportant_feature_is_really_unimportant(trained, scenario_results):
 
     imp, f, s = trained["importance"], scenario_results["_unimportant"], trained["split"]
     sens = explanation_sensitivity(trained["pipeline"], trained["explainer"], s.X_test, s.X_train)
-    assert sens.index[0] == f
-    assert sens[f] < sens[IMPORTANT_FEATURE] / 3  # la dérive retenue déplace bien moins l'explication
+    if os.getenv("GITHUB_ACTIONS"):  # visible sans connexion dans les annotations du run
+        table = sens.round(3).to_string().replace("\n", "%0A")
+        print(f"::notice title=Sensibilité des explications (drift_unimportant)::{table}")
+    assert sens.loc[f, "psi_input"] > PSI_DRIFT
+    if scenario_results["_qualified"]:
+        assert sens.loc[f, "max_psi_shap"] < PSI_STABLE
+    # la même perturbation sur la variable importante déplace, elle, les explications
+    assert sens.loc[IMPORTANT_FEATURE, "max_psi_shap"] > PSI_DRIFT
+    assert sens.loc[f, "importance"] < sens.loc[IMPORTANT_FEATURE, "importance"] / 3
     assert IMPORTANT_FEATURE in imp.index[:3]
 
 

@@ -184,8 +184,12 @@ notebooks/, report/         # EDA/SHAP, rapport + captures
   Linux, `existing_credits` n'est plus la moins importante et ses SHAP dérivent (PSI δ 0,44) : une vraie dérive
   d'explication pour ce modèle. L'étendue SHAP p1–p99 de la référence ne suffit pas (≥ 3 crédits = ~3 % des
   dossiers, hors étendue). → la variable du scénario 3 est **mesurée** sur le modèle surveillé :
-  `common.least_sensitive_feature` = variable dont la perturbation déplace le moins l'explication (moyenne par
-  dossier de Σ |ΔSHAP|). v4 Windows : `existing_credits` (0,088 contre ≥ 0,149) → lot strictement identique ; perturbation
+  `common.pick_unimportant` : la moins importante des variables dont la perturbation fait dériver l'entrée
+  (PSI > 0,25) sans qu'aucun PSI SHAP δ ne dépasse 0,1 (mêmes métriques que le monitoring ; la moyenne |ΔSHAP|
+  ne suffit pas : SHAP en amas). v4 Windows : seule `existing_credits` convient → lot strictement identique. Si aucune variable ne convient
+  (modèle d'une autre plateforme) : la moins perturbatrice est retenue, critère affaibli (entrées en dérive, PSI SHAP
+  max < 1/3 de drift_important), avertissement + note dans la validation ; table de sensibilité en annotation CI.
+  Perturbation
   numérique max(x, p75) + max(1, IQR) bornée par le schéma, catégorielle → modalité la plus rare.
   `simulate` écrit la variable retenue dans `scenarios.json`.
 - `monitoring/psi_report.py` : CSV par scénario, `summary.json`, `psi_heatmap.png` (entrées vs SHAP, bleu

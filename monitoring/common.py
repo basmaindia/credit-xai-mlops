@@ -34,24 +34,44 @@ IMPORTANT_FEATURE = "duration"
 UNIMPORTANT_FEATURE = "existing_credits"
 
 
-def explanation_sensitivity(pipeline, explainer, X: pd.DataFrame, reference: pd.DataFrame) -> pd.Series:
-    """Pour chaque variable : déplacement moyen de l'explication, Σ_variables |ΔSHAP| par dossier (log-odds),
-    quand on applique à cette variable la perturbation du scénario drift_unimportant. Mesuré, pas supposé :
-    une variable rare dans la référence peut avoir une étendue SHAP faible et pourtant peser une fois décalée."""
+def explanation_sensitivity(pipeline, explainer, X: pd.DataFrame, reference: pd.DataFrame) -> pd.DataFrame:
+    """Pour chaque variable f, effet de la perturbation drift_unimportant appliquée à f, mesuré avec les métriques
+    du monitoring : PSI de l'entrée f, PSI SHAP (largeur δ) maximal sur toutes les variables, et importance de f
+    (mean|SHAP| de la référence). Mesuré, pas supposé : une variable rare dans la référence (≥ 3 crédits) peut
+    peser une fois décalée, et le modèle change d'une plateforme à l'autre."""
+    from credit_xai.data import CATEGORICAL as CAT
+    from credit_xai.drift import SHAP_MIN_WIDTH, psi_frame
     from credit_xai.explain import shap_values
 
-    base, _ = shap_values(pipeline, explainer, X)
-    out = {}
+    ref_shap, _ = shap_values(pipeline, explainer, reference)
+    rows = {}
     for f in FEATURES:
-        moved, _ = shap_values(pipeline, explainer, make_batch("drift_unimportant", X, unimportant=f,
-                                                                reference=reference))
-        out[f] = float((moved - base).abs().sum(axis=1).mean())
-    return pd.Series(out).sort_values()
+        batch = make_batch("drift_unimportant", X, unimportant=f, reference=reference)
+        moved, _ = shap_values(pipeline, explainer, batch)
+        rows[f] = {
+            "psi_input": float(psi_frame(reference[[f]], batch[[f]], CAT).iloc[0]),
+            "max_psi_shap": float(psi_frame(ref_shap, moved, min_width=SHAP_MIN_WIDTH).max()),
+            "importance": float(ref_shap[f].abs().mean()),
+        }
+    return pd.DataFrame(rows).T.sort_values("importance")
+
+
+def pick_unimportant(pipeline, explainer, X: pd.DataFrame, reference: pd.DataFrame) -> tuple[str, bool]:
+    """Variable du scénario drift_unimportant : la moins importante parmi celles dont la dérive simulée est nette
+    sur l'entrée (PSI > 0,25) sans déplacer matériellement aucune explication (PSI SHAP max < 0,1) → (f, True).
+    Champion v4 : existing_credits. Si aucune ne convient sur ce modèle : celle dont la dérive bouge le moins
+    les SHAP → (f, False), et le scénario ne peut plus promettre des explications stables."""
+    from credit_xai.drift import PSI_DRIFT, PSI_STABLE
+
+    s = explanation_sensitivity(pipeline, explainer, X, reference)
+    ok = s[(s["psi_input"] > PSI_DRIFT) & (s["max_psi_shap"] < PSI_STABLE)]
+    if len(ok):
+        return str(ok.index[0]), True
+    return str(s.loc[s["psi_input"] > PSI_DRIFT, "max_psi_shap"].idxmin()), False
 
 
 def least_sensitive_feature(pipeline, explainer, X: pd.DataFrame, reference: pd.DataFrame) -> str:
-    """Variable dont la dérive simulée déplace le moins l'explication (existing_credits pour le champion v4)."""
-    return str(explanation_sensitivity(pipeline, explainer, X, reference).index[0])
+    return pick_unimportant(pipeline, explainer, X, reference)[0]
 
 
 def _upper_bound(feature: str) -> float:
