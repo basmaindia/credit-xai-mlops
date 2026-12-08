@@ -1,23 +1,23 @@
 {
-  "date": "2026-12-08T20:10:13.571983+00:00",
+  "date": "2026-12-08T22:31:07.669922+00:00",
   "attempts": [
     {
       "dossier": 2,
       "attempt": 1,
       "source": "llm",
-      "seconds": 57.5
+      "seconds": 53.7
     },
     {
       "dossier": 0,
       "attempt": 1,
       "source": "llm",
-      "seconds": 22.9
+      "seconds": 51.0
     },
     {
       "dossier": 22,
       "attempt": 1,
       "source": "llm",
-      "seconds": 21.8
+      "seconds": 48.4
     }
   ],
   "files": [

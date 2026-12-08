@@ -257,7 +257,7 @@ notebooks/, report/         # EDA/SHAP, rapport + captures
   modalités : « no checking » → « pas de compte courant », « <0 » → « compte courant débiteur ») ; facteurs déjà
   rédigés avec leur sens (`- pas de compte courant : DIMINUE le risque`), à reprendre tous, dans l'ordre ; rappel
   qu'un facteur peut diminuer le risque d'un refus + exemple few-shot de ce cas ; **température 0**, seed 42,
-  arrêt au 1er paragraphe (`STOP`, llama3.2 recopiait la liste du prompt ou ajoutait « Note : »).
+  arrêt au 1er paragraphe en v2 (prompts v1/v2 figés dans `scripts/eval_narrator.py`).
   Le texte de secours emploie les mêmes libellés.
 - Texte de secours déterministe si Ollama désactivé (`LLM_ENABLED=0`), absent, en erreur, trop lent
   (**`LLM_TIMEOUT_S`**, défaut 8 s pour la CI/prod, 60 s pour la démo) ou réponse vide/trop longue
@@ -269,12 +269,19 @@ notebooks/, report/         # EDA/SHAP, rapport + captures
   `ollama.fidelity_rate`) ; détail par requête dans le log (`narration.fidelity`).
   Depuis la v2, aussi **non-contradiction** avec la valeur (`phrasing.CONTRADICTIONS` : « solde » interdit sans
   compte courant… ; `phrasing.REQUIRED` : négation exigée pour une absence). `check_values=False` = contrôle d'origine.
-- **Mesure** `scripts/eval_narrator.py` (50 premiers dossiers du test, llama3.2, cache `logs/narrator_eval/`,
-  résumé → `chiffres.json` clé `narrator_eval`) : fidélité contrôle d'origine **48 % → 92 %**, contrôle renforcé
-  **28 % → 86 %** ; cas difficiles (facteur de sens opposé à la décision, 29) 38 % → 86 %. Les 7 rejets restants sont
-  de vraies erreurs (sens inversé par « tandis que », valeur déformée, facteur contradictoire). Limite : contrôle
-  lexical, ne voit pas une phrase ajoutée hors facteurs (#2 : « votre situation financière générale n'a pas été
-  évaluée en détail »).
+- **v3, génération structurée (08/12/2026, version servie)** : la phrase de décision (probabilité, seuil, décision)
+  est écrite par le code (`narrator.decision_sentence`, arrondi qui respecte l'ordre vs le seuil) ; le LLM ne rédige
+  qu'UNE phrase par facteur, en JSON (`format` = `RESPONSE_SCHEMA` d'Ollama : `facteur_1..3`, aucune autre clé,
+  pas de `stop`). `narrator.compose` contrôle chaque phrase seule (`fidelity.check_factor_sentence` : mention, sens,
+  non-contradiction, 1 phrase, ≤ 30 mots, 1 seul verbe de sens, fin par « … le risque ») + contrôle global ;
+  JSON invalide, clé/phrase/clause en trop → `fallback_fidelity` (champ `structure` du résultat). Ajout du #2 en v2
+  (« tandis que votre situation financière générale n'a pas été évaluée en détail ») désormais impossible.
+- **Mesure** `scripts/eval_narrator.py` (llama3.2, cache `logs/narrator_eval/`, résumé → `chiffres.json` clé
+  `narrator_eval`). **Réglage** = positions 0–49 du test (ont servi à régler prompts/contrôle) : contrôle renforcé
+  v1 28 % → v2 86 % → v3 84 % (v3 : 0 rejet de structure ; 2 oublis / 6 sens / 2 valeurs). **Non vus** = positions
+  50–199, v3 seule, évaluation arrêtée à 22:30 (délai de rendu) → 104 dossiers (`--cache-only` pour résumer) :
+  contrôle renforcé **88 %**. Limite résiduelle : sens inversés sur facteurs contre-intuitifs (historique
+  « critique » qui diminue le risque → le LLM écrit « augmente ») ; v3 ≈ 37 s médian (2× v2).
 - `scripts/demo_llm.ps1` : démarre Ollama, chauffe le modèle (`keep_alive` 30 min), lance l'API avec
   `LLM_TIMEOUT_S=60`. Fichier en UTF-8 **avec BOM** (Windows PowerShell 5.1).
 - ⚠ Windows : utiliser `127.0.0.1` et non `localhost` pour Ollama (localhost tente IPv6 `::1` d'abord, ~2,3 s
@@ -328,6 +335,6 @@ notebooks/, report/         # EDA/SHAP, rapport + captures
   5 PNG + `chiffres.json` (source de tous les chiffres du rapport). Captures : `scripts/capture_screens.py`
   (Playwright Chromium, 1440×900, échelle 2 ; API + Streamlit + `mlflow ui`, `--only` pour en refaire une) →
   `screen_*.png` + `captures.json` (tentatives LLM). Dépendances : `requirements-report.txt` (hors CI/Docker).
-- Avec le narrateur v1, le #2 était rejeté à chaque essai (2/6 fidèles en capture). Avec la v2 : #2, #0, #22 en
+- Avec le narrateur v1, le #2 était rejeté à chaque essai (2/6 fidèles en capture). Avec la v2 puis la v3 : #2, #0, #22 en
   `llm` du premier coup (3/3), textes identiques à ceux de `eval_narrator.py` (température 0).
 - ⚠ Git Bash : les heredocs vers python cassent les `\` / `\n` des littéraux → passer par un fichier ou l'outil Edit.

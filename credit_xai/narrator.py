@@ -1,14 +1,17 @@
-"""Bonus XAI + GenAI : reformulation du top-3 SHAP en français par un LLM local (Ollama), avec secours.
+"""Bonus XAI + GenAI : explication en français du top-3 SHAP par un LLM local (Ollama), avec secours.
 
-Le LLM ne reçoit que la décision, la probabilité et le top-3 SHAP, déjà rédigé en libellés métier avec le sens de
-chaque facteur (« - pas de compte courant : DIMINUE le risque »), plus un exemple du cas difficile (facteur qui
-diminue le risque d'une demande refusée) ; température 0. Il reformule, il ne décide rien.
-Si Ollama est désactivé, absent, lent (timeout court) ou renvoie une réponse inexploitable, on renvoie un texte
-de secours déterministe construit à partir des mêmes éléments. Un texte LLM qui ne cite pas les 3 facteurs
-avec le bon sens (contrôle de fidélité) est aussi remplacé par le secours (source « fallback_fidelity »).
+Génération structurée (v3) : la phrase de décision (décision, probabilité, seuil) est écrite par le code ; le LLM
+ne rédige qu'UNE phrase par facteur, renvoyée en JSON ({"facteur_1": …, "facteur_2": …, "facteur_3": …}, schéma
+imposé à Ollama, température 0). Chaque phrase est contrôlée isolément (`fidelity.check_factor_sentence`) : son
+facteur cité avec le bon sens, sans contradiction avec la valeur, une seule phrase, un seul verbe de sens et rien
+après « … le risque » ; toute clé ou phrase supplémentaire est rejetée. Le LLM ne peut donc plus ajouter de
+commentaire non fondé : il reformule trois facteurs, il ne décide rien.
+Si Ollama est désactivé, absent, lent ou renvoie une réponse inexploitable, ou si un contrôle échoue, on renvoie un
+texte de secours déterministe (sources « fallback » / « fallback_fidelity »).
 """
 from __future__ import annotations
 
+import json
 import os
 import threading
 import time
@@ -16,14 +19,19 @@ from dataclasses import dataclass
 
 import httpx
 
-from credit_xai.fidelity import check_fidelity
+from credit_xai.fidelity import FidelityResult, check_factor_sentence, check_fidelity
 from credit_xai.phrasing import describe
 
 DEFAULT_MODEL = "llama3.2"
 TEMPERATURE = 0.0  # déterministe : un même dossier reçoit toujours le même texte
-NUM_PREDICT = 200
-# un seul paragraphe : on coupe avant toute liste, note ou second paragraphe (llama3.2 recopiait le prompt)
-STOP = ["\n\n", "\n-", " : - ", "Note :", "Note:", "Remarque"]
+NUM_PREDICT = 250
+KEYS = ("facteur_1", "facteur_2", "facteur_3")
+RESPONSE_SCHEMA = {  # sortie structurée imposée par Ollama : exactement trois phrases, aucune autre clé
+    "type": "object",
+    "properties": {k: {"type": "string"} for k in KEYS},
+    "required": list(KEYS),
+    "additionalProperties": False,
+}
 
 
 def _pct(x: float, digits: int = 0) -> str:
@@ -33,6 +41,21 @@ def _pct(x: float, digits: int = 0) -> str:
 def factor_phrase(f: dict) -> str:
     """Libellé métier de la valeur (« pas de compte courant »), cf. credit_xai.phrasing."""
     return describe(f["feature"], f["value"])
+
+
+def decision_sentence(pred: dict) -> str:
+    """Phrase de décision écrite par le code (jamais par le LLM)."""
+    p, t = pred["probability"], pred["threshold"]
+    refused = pred["decision"] == "refus"
+    shown_t = round(t * 100, 1)
+    digits = 0  # assez de décimales pour que l'arrondi respecte l'ordre : jamais « 17 %, en dessous de 16,7 % »
+    while digits < 3 and not (round(p * 100, digits) > shown_t if refused else round(p * 100, digits) < shown_t):
+        digits += 1
+    if refused:
+        return (f"Votre demande est refusée : le risque de défaut est estimé à {_pct(p, digits)}, au-dessus du seuil "
+                f"de {_pct(t, 1)}.")
+    return (f"Votre demande est acceptée : le risque de défaut est estimé à {_pct(p, digits)}, en dessous du seuil "
+            f"de {_pct(t, 1)}.")
 
 
 def fallback_text(pred: dict) -> str:
@@ -45,47 +68,75 @@ def fallback_text(pred: dict) -> str:
     )
 
 
-def _case(decision: str, probability: str, threshold: str, factors: list[tuple[str, str]]) -> str:
-    lines = "\n".join(f"- {phrase} : {effect.upper().replace(' LE RISQUE', '')} le risque"
-                      for phrase, effect in factors)
-    return f"Décision : demande {decision}, risque de défaut estimé à {probability} (seuil de refus : {threshold}).\n" \
-           f"Facteurs, du plus important au moins important :\n{lines}\n"
+def _factor_lines(factors: list[tuple[str, str]]) -> str:
+    return "\n".join(f"{i}. {phrase} : {effect.upper().replace(' LE RISQUE', '')} le risque"
+                     for i, (phrase, effect) in enumerate(factors, 1))
 
 
-# Exemple (few-shot) du cas que llama3.2 ratait : un facteur qui DIMINUE le risque d'une demande refusée.
+# Exemple (few-shot) : le 3e facteur DIMINUE le risque d'une demande refusée, le cas que llama3.2 ratait.
 FEW_SHOT = (
-    _case("refusée", "41 %", "16,7 %", [("durée du crédit de 36 mois", "augmente le risque"),
-                                         ("pas d'épargne connue", "augmente le risque"),
-                                         ("propriétaire de son logement", "diminue le risque")])
-    + "Texte : Votre demande est refusée, car le risque de défaut est estimé à 41 %, au-dessus du seuil de 16,7 %. "
-    "La durée du crédit de 36 mois augmente le risque et l'absence d'épargne connue augmente aussi le risque, "
-    "tandis que le fait d'être propriétaire de votre logement diminue le risque.\n"
+    "Facteurs :\n"
+    + _factor_lines([("durée du crédit de 36 mois", "augmente le risque"),
+                     ("pas d'épargne connue", "augmente le risque"),
+                     ("propriétaire de son logement", "diminue le risque")])
+    + '\nRéponse : {"facteur_1": "La durée du crédit de 36 mois augmente le risque.", '
+    '"facteur_2": "L\'absence d\'épargne connue augmente le risque.", '
+    '"facteur_3": "Le fait d\'être propriétaire de votre logement diminue le risque."}\n'
 )
 
 
 def build_prompt(pred: dict) -> str:
-    # pas de contributions chiffrées : le LLM les recopiait (log-odds incompréhensibles pour un client) ;
-    # valeurs en libellés métier : les codes bruts (« no checking ») étaient mal interprétés
-    verdict = "refusée" if pred["decision"] == "refus" else "acceptée"
-    case = _case(verdict, _pct(pred["probability"]), _pct(pred["threshold"], 1),
-                 [(factor_phrase(f), f["effect"]) for f in pred["top3"]])
+    # pas de contributions chiffrées (le LLM recopiait les log-odds) ; libellés métier (les codes bruts
+    # « no checking » étaient mal interprétés) ; la phrase de décision est fournie, pas à réécrire
+    factors = _factor_lines([(factor_phrase(f), f["effect"]) for f in pred["top3"]])
     return (
-        "Tu expliques une décision de crédit à un client, en français, de façon claire et neutre.\n"
-        "Consignes :\n"
-        "1. Commence par « Votre demande est acceptée » ou « Votre demande est refusée », puis le risque estimé.\n"
-        "2. Reprends TOUS les facteurs fournis, dans l'ordre, sans en oublier ni en ajouter aucun.\n"
-        "3. Pour chaque facteur, écris explicitement « augmente le risque » ou « diminue le risque », exactement "
-        "comme indiqué ; n'inverse jamais un sens.\n"
-        "4. Un facteur peut DIMINUER le risque même si la demande est refusée (et l'AUGMENTER même si elle est "
-        "acceptée) : dis-le tel quel. Utilise « tandis que » seulement avant un facteur de sens opposé au "
-        "précédent.\n"
-        "5. Reprends la description de chaque facteur telle quelle, négations comprises (« pas de compte "
-        "courant » signifie que le client n'a pas de compte : ne parle ni de son compte ni de son solde) ; "
-        "n'invente aucun chiffre ni commentaire ; pas de conseil ; un seul paragraphe de 2 ou 3 phrases, "
-        "sans liste.\n\n"
+        "Tu rédiges, en français, l'explication d'une décision de crédit pour un client.\n"
+        f"La phrase sur la décision est déjà écrite : « {decision_sentence(pred)} »\n"
+        "Ta tâche : écrire UNE phrase courte par facteur ci-dessous, dans l'ordre, et rien d'autre.\n"
+        "Règles pour chaque phrase :\n"
+        "- elle ne parle que de son facteur, décrit avec ses propres mots, négations comprises (« pas de compte "
+        "courant » signifie que le client n'a pas de compte : ne parle ni de son compte ni de son solde) ;\n"
+        "- elle se termine par « augmente le risque. » ou « diminue le risque. », exactement selon le sens "
+        "indiqué, même si ce sens va à l'encontre de la décision ;\n"
+        "- aucun autre facteur, aucun commentaire, aucun conseil, aucun chiffre absent du facteur.\n"
+        "Réponds uniquement en JSON, avec les clés facteur_1, facteur_2 et facteur_3.\n\n"
         f"Exemple\n{FEW_SHOT}\n"
-        f"À toi\n{case}Texte :"
+        f"À toi\nFacteurs :\n{factors}\nRéponse :"
     )
+
+
+def compose(pred: dict, raw: str) -> tuple[str, FidelityResult]:
+    """Réponse JSON du LLM → texte final (phrase de décision du code + 3 phrases) et résultat des contrôles."""
+    result = FidelityResult(ok=True)
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        result.structure.append("json_invalide")
+        data = {}
+    elif set(data) != set(KEYS):
+        result.structure.append("cles:" + ",".join(sorted(map(str, data))))
+    sentences = []
+    for key, factor in zip(KEYS, pred["top3"], strict=True):
+        sentence = " ".join(str(data.get(key, "")).split())
+        sentence = sentence[:1].upper() + sentence[1:]
+        if sentence and sentence[-1] not in ".!?":
+            sentence += "."
+        sentences.append(sentence)
+        check = check_factor_sentence(sentence, factor)
+        result.missing += check.missing
+        result.wrong_direction += check.wrong_direction
+        result.contradictions += check.contradictions
+        result.structure += [f"{key}:{issue}" for issue in check.structure]
+    text = " ".join([decision_sentence(pred), *sentences])
+    # contrôle global en plus (contradictions entre phrases, ex. « pas d'épargne » ailleurs dans le texte)
+    whole = check_fidelity(text, pred["top3"])
+    result.contradictions = sorted(set(result.contradictions) | set(whole.contradictions))
+    result.ok = not (result.missing or result.wrong_direction or result.contradictions or result.structure)
+    return text, result
+
+
 
 
 @dataclass
@@ -166,18 +217,21 @@ class OllamaNarrator:
 
     # --- génération
     def _generate(self, prompt: str, model: str, temperature: float = TEMPERATURE,
-                  num_predict: int = NUM_PREDICT) -> str:
-        r = httpx.post(
-            f"{self.url}/api/generate",
-            json={
-                "model": model,
-                "prompt": prompt,
-                "stream": False,
-                "keep_alive": "30m",  # garde le modèle en mémoire entre deux demandes
-                "options": {"temperature": temperature, "num_predict": num_predict, "seed": 42, "stop": STOP},
-            },
-            timeout=httpx.Timeout(self.timeout, connect=1.0),
-        )
+                  num_predict: int = NUM_PREDICT, fmt: dict | str | None = None,
+                  stop: list[str] | None = None) -> str:
+        options = {"temperature": temperature, "num_predict": num_predict, "seed": 42}
+        if stop:
+            options["stop"] = stop
+        payload = {
+            "model": model,
+            "prompt": prompt,
+            "stream": False,
+            "keep_alive": "30m",  # garde le modèle en mémoire entre deux demandes
+            "options": options,
+        }
+        if fmt is not None:
+            payload["format"] = fmt  # sortie structurée (schéma JSON)
+        r = httpx.post(f"{self.url}/api/generate", json=payload, timeout=httpx.Timeout(self.timeout, connect=1.0))
         r.raise_for_status()
         return " ".join(r.json().get("response", "").split()).strip("«»\"' ")
 
@@ -194,15 +248,15 @@ class OllamaNarrator:
             return Narration(fallback_text(pred), "fallback", reason="llm_indisponible")
         model = self.choose_model(models)
         try:
-            text = self._generate(build_prompt(pred), model)
+            raw = self._generate(build_prompt(pred), model, fmt=RESPONSE_SCHEMA)
         except (httpx.HTTPError, ValueError) as exc:
             self._count("fallback_error")
             return Narration(fallback_text(pred), "fallback", reason=f"erreur_llm:{type(exc).__name__}")
-        if not 20 <= len(text) <= 1000:
+        if not 20 <= len(raw) <= 1500:
             self._count("fallback_error")
             return Narration(fallback_text(pred), "fallback", reason="reponse_vide_ou_trop_longue")
         self._count("llm_generated")
-        fidelity = check_fidelity(text, pred["top3"])
+        text, fidelity = compose(pred, raw)
         if not fidelity.ok:
             self._count("fidelity_failed")
             return Narration(fallback_text(pred), "fallback_fidelity", model, fidelity.as_dict(), "fidelite")

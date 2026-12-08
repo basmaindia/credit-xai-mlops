@@ -6,8 +6,16 @@ from typing import get_args
 
 import pytest
 
-from credit_xai.fidelity import check_fidelity
-from credit_xai.narrator import OllamaNarrator, build_prompt, fallback_text
+from credit_xai.fidelity import check_factor_sentence, check_fidelity
+from credit_xai.narrator import (
+    KEYS,
+    RESPONSE_SCHEMA,
+    OllamaNarrator,
+    build_prompt,
+    compose,
+    decision_sentence,
+    fallback_text,
+)
 from credit_xai.phrasing import describe
 from credit_xai.schema import EXAMPLE_APPLICATION, CreditApplication
 
@@ -133,15 +141,16 @@ def test_misspelled_direction_still_read():
 def test_prompt_gives_written_factors_in_order_with_direction():
     prompt = build_prompt(PRED)
     case = prompt.split("À toi")[1]
-    lines = [ln for ln in case.splitlines() if ln.startswith("- ")]
-    assert lines == ["- compte courant débiteur : AUGMENTE le risque",
-                     "- durée du crédit de 24 mois : AUGMENTE le risque",
-                     "- montant du crédit de 1 024 DM : DIMINUE le risque"]
+    lines = [ln for ln in case.splitlines() if ln[:3] in ("1. ", "2. ", "3. ")]
+    assert lines == ["1. compte courant débiteur : AUGMENTE le risque",
+                     "2. durée du crédit de 24 mois : AUGMENTE le risque",
+                     "3. montant du crédit de 1 024 DM : DIMINUE le risque"]
     assert "<0" not in case and "Exemple" in prompt and "DIMINUE le risque" in prompt.split("À toi")[0]
-    assert "même si la demande est refusée" in prompt
+    assert "même si ce sens va à l'encontre de la décision" in prompt
+    assert decision_sentence(PRED) in prompt and "JSON" in prompt
 
 
-def test_generation_is_deterministic_and_cut_to_one_paragraph(monkeypatch):
+def test_generation_is_deterministic_and_structured(monkeypatch):
     sent = {}
 
     class Resp:
@@ -149,46 +158,110 @@ def test_generation_is_deterministic_and_cut_to_one_paragraph(monkeypatch):
             pass
 
         def json(self):
-            return {"response": " Votre demande est refusée. "}
+            return {"response": ' {"facteur_1": "a"} '}
 
     def fake_post(url, json, timeout):
         sent.update(json)
         return Resp()
 
     monkeypatch.setattr("credit_xai.narrator.httpx.post", fake_post)
-    text = OllamaNarrator(enabled=True)._generate("prompt", "llama3.2")
-    assert text == "Votre demande est refusée."
-    assert sent["options"]["temperature"] == 0.0 and "\n\n" in sent["options"]["stop"]
+    text = OllamaNarrator(enabled=True)._generate("prompt", "llama3.2", fmt=RESPONSE_SCHEMA)
+    assert text == '{"facteur_1": "a"}'
+    assert sent["options"]["temperature"] == 0.0 and sent["options"]["seed"] == 42
+    assert sent["format"] == RESPONSE_SCHEMA and "stop" not in sent["options"]
+    assert RESPONSE_SCHEMA["required"] == list(KEYS) and RESPONSE_SCHEMA["additionalProperties"] is False
+
+
+# --------------------------------------------------------------------------- génération structurée (v3)
+def test_decision_sentence_is_written_by_code():
+    assert decision_sentence(PRED) == ("Votre demande est refusée : le risque de défaut est estimé à 67 %, "
+                                       "au-dessus du seuil de 16,7 %.")
+    # l'arrondi ne doit jamais contredire la comparaison au seuil : 16,65 % et non « 16,7 % … en dessous de 16,7 % »
+    low = {**PRED, "decision": "accord", "probability": 0.1665}
+    assert decision_sentence(low).endswith("16,65 %, en dessous du seuil de 16,7 %.")
+    high = {**PRED, "probability": 0.1669}
+    assert "17 %, au-dessus du seuil de 16,7 %" in decision_sentence(high)  # ordre respecté, pas de décimale
+
+
+GOOD = {"facteur_1": "Votre compte courant débiteur augmente le risque.",
+        "facteur_2": "La durée du crédit de 24 mois augmente le risque.",
+        "facteur_3": "le montant du crédit de 1 024 DM diminue le risque"}
+
+
+def test_compose_accepts_one_sentence_per_factor():
+    text, r = compose(PRED, json.dumps(GOOD, ensure_ascii=False))
+    assert r.ok, r
+    assert text == (decision_sentence(PRED) + " Votre compte courant débiteur augmente le risque. La durée du crédit "
+                    "de 24 mois augmente le risque. Le montant du crédit de 1 024 DM diminue le risque.")
+
+
+@pytest.mark.parametrize("change, issue", [
+    # ajout non fondé après le sens (cas réel du #2 avec le narrateur v2)
+    ({"facteur_3": "Le montant du crédit de 1 024 DM diminue le risque, tandis que votre situation financière "
+                   "générale n'a pas été évaluée en détail."}, "facteur_3:ajout_apres_le_sens"),
+    ({"facteur_1": "Votre compte courant débiteur augmente le risque. Pensez à le renflouer."},
+     "facteur_1:plusieurs_phrases"),
+    ({"facteur_2": "La durée de 24 mois augmente le risque et le montant diminue le risque."},
+     "facteur_2:plusieurs_sens"),
+    ({"commentaire": "Nous restons à votre disposition."}, "cles:commentaire,facteur_1,facteur_2,facteur_3"),
+])
+def test_compose_rejects_any_extra_content(change, issue):
+    _, r = compose(PRED, json.dumps({**GOOD, **change}, ensure_ascii=False))
+    assert not r.ok and issue in r.structure
+
+
+def test_compose_rejects_invalid_or_incomplete_json():
+    _, r = compose(PRED, "Votre demande est refusée.")
+    assert not r.ok and "json_invalide" in r.structure and len(r.missing) == 3
+    _, r = compose(PRED, json.dumps({"facteur_1": GOOD["facteur_1"]}))
+    assert not r.ok and r.missing == ["duration", "credit_amount"]
+
+
+def test_factor_sentence_checks_direction_and_value():
+    f = TOP3_22[0]  # pas de compte courant, diminue le risque
+    assert check_factor_sentence("L'absence de compte courant diminue le risque.", f).ok
+    assert check_factor_sentence("L'absence de compte courant diminue le risque de défaut.", f).ok
+    assert check_factor_sentence("L'absence de compte courant augmente le risque.", f).wrong_direction
+    assert check_factor_sentence("Le solde de votre compte courant diminue le risque.", f).contradictions
+    long = "L'absence de compte courant " + "très " * 30 + "diminue le risque."
+    assert "trop_longue" in check_factor_sentence(long, f).structure
 
 
 # --------------------------------------------------------------------------- narrateur avec LLM simulé
-def fake_narrator(monkeypatch, text: str) -> OllamaNarrator:
+def fake_narrator(monkeypatch, raw: str) -> OllamaNarrator:
     n = OllamaNarrator(enabled=True, timeout=1)
     monkeypatch.setattr(n, "available_models", lambda ttl=30.0: ["llama3.2:latest"])
-    monkeypatch.setattr(n, "_generate", lambda prompt, model: text)
+    monkeypatch.setattr(n, "_generate", lambda prompt, model, **kw: raw)
     return n
 
 
+FAITHFUL_JSON = json.dumps(GOOD, ensure_ascii=False)
+FORGETS_AMOUNT_JSON = json.dumps({**GOOD, "facteur_3": "Votre profil a été étudié avec attention."},
+                                 ensure_ascii=False)
+
+
 def test_llm_faithful_text_is_returned(monkeypatch):
-    n = fake_narrator(monkeypatch, FAITHFUL)
+    n = fake_narrator(monkeypatch, FAITHFUL_JSON)
     nar = n.narrate(PRED)
-    assert nar.source == "llm" and nar.text == FAITHFUL and nar.llm_model == "llama3.2:latest"
+    assert nar.source == "llm" and nar.text == compose(PRED, FAITHFUL_JSON)[0]
+    assert nar.text.startswith(decision_sentence(PRED)) and nar.llm_model == "llama3.2:latest"
     assert nar.fidelity["ok"] is True
 
 
 def test_llm_forgetting_a_factor_falls_back(monkeypatch):
-    n = fake_narrator(monkeypatch, REAL_FORGETS_AMOUNT)
+    n = fake_narrator(monkeypatch, FORGETS_AMOUNT_JSON)
     nar = n.narrate(PRED)
     assert nar.source == "fallback_fidelity"
     assert nar.text == fallback_text(PRED)
-    assert nar.fidelity == {"ok": False, "missing": ["credit_amount"], "wrong_direction": [], "contradictions": []}
+    assert nar.fidelity == {"ok": False, "missing": ["credit_amount"], "wrong_direction": [], "contradictions": [],
+                            "structure": ["facteur_3:ajout_apres_le_sens"]}
 
 
 def test_fidelity_rate(monkeypatch):
-    n = fake_narrator(monkeypatch, FAITHFUL)
+    n = fake_narrator(monkeypatch, FAITHFUL_JSON)
     assert n.fidelity_rate() is None
     n.narrate(PRED)
-    monkeypatch.setattr(n, "_generate", lambda prompt, model: REAL_FORGETS_AMOUNT)
+    monkeypatch.setattr(n, "_generate", lambda prompt, model, **kw: FORGETS_AMOUNT_JSON)
     n.narrate(PRED)
     n.narrate(PRED)
     assert n.fidelity_rate() == pytest.approx(1 / 3)
@@ -205,13 +278,14 @@ def test_timeout_from_env(monkeypatch):
 # --------------------------------------------------------------------------- bout en bout (API)
 def test_api_explain_text_fallback_fidelity(client, log_path, monkeypatch):
     original = client.app.state.narrator
-    n = fake_narrator(monkeypatch, "Votre demande est examinée ; plusieurs éléments ont pesé.")
+    n = fake_narrator(monkeypatch, "Votre demande est examinée ; plusieurs éléments ont pesé.")  # pas du JSON
     client.app.state.narrator = n
     try:
         body = client.post("/explain/text", json=EXAMPLE_APPLICATION).json()
         assert body["source"] == "fallback_fidelity"
         assert body["text"] == fallback_text(body)
         assert body["fidelity"]["ok"] is False and len(body["fidelity"]["missing"]) == 3
+        assert "json_invalide" in body["fidelity"]["structure"]
         rec = next(json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()
                    if json.loads(line)["prediction_id"] == body["prediction_id"])
         assert rec["narration"]["source"] == "fallback_fidelity" and rec["narration"]["fidelity"]["ok"] is False

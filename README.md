@@ -205,9 +205,11 @@ Le corps est le même que pour `/predict`, et la réponse reprend les mêmes cha
 
 Le champ `source` prend l'une de trois valeurs :
 
-- `llm` : texte d'Ollama ayant passé le contrôle de fidélité. Ce contrôle vérifie que les 3 facteurs sont cités
-  avec le bon sens et que le texte ne contredit pas leur valeur (pas de « solde » pour un client sans compte
-  courant). Sur 50 dossiers du test, 86 % des textes le passent.
+- `llm` : la phrase de décision (probabilité, seuil, décision) est écrite par le code ; le LLM ne rédige qu'une
+  phrase par facteur, en JSON imposé (3 clés, aucune autre). Chaque phrase passe le contrôle de fidélité : son
+  facteur cité avec le bon sens, sans contredire sa valeur (pas de « solde » pour un client sans compte courant),
+  une seule phrase, rien après « … le risque ». Sur 104 dossiers du test jamais utilisés pour le réglage,
+  88 % des textes le passent.
 - `fallback` : LLM désactivé, absent, en erreur ou trop lent (`LLM_TIMEOUT_S`).
 - `fallback_fidelity` : texte du LLM rejeté par le contrôle de fidélité.
 
@@ -403,8 +405,9 @@ lancer `python -m playwright install chromium`.
   `psi_scenarios`. Il écrit aussi `chiffres.json`, qui recalcule tous les chiffres cités.
 - `python scripts/capture_screens.py` lance l'API, Streamlit et l'UI MLflow, puis enregistre les captures
   `screen_*.png` et arrête les serveurs. Ollama doit tourner pour le texte LLM.
-- `python scripts/eval_narrator.py` mesure la fidélité du narrateur LLM avant et après sa refonte, sur
-  50 dossiers du test. Ollama doit tourner ; le résultat va dans `chiffres.json`.
+- `python scripts/eval_narrator.py` mesure la fidélité du narrateur LLM (v1, v2, v3) sur les 50 dossiers de
+  réglage du test, et celle de la v3 sur les dossiers non vus (positions 50 à 199). Ollama doit tourner ;
+  `--cache-only` résume une évaluation interrompue ; le résultat va dans `chiffres.json`.
 - `tectonic rapport/main.tex` compile le rapport ; pdfLaTeX convient aussi.
 
 ## Limites connues

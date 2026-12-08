@@ -65,10 +65,11 @@ class FidelityResult:
     missing: list[str] = field(default_factory=list)
     wrong_direction: list[str] = field(default_factory=list)
     contradictions: list[str] = field(default_factory=list)
+    structure: list[str] = field(default_factory=list)  # génération structurée : phrase ou clé en trop, ajout…
 
     def as_dict(self) -> dict:
         return {"ok": self.ok, "missing": self.missing, "wrong_direction": self.wrong_direction,
-                "contradictions": self.contradictions}
+                "contradictions": self.contradictions, "structure": self.structure}
 
 
 def _terms(factor: dict) -> list[str]:
@@ -115,4 +116,33 @@ def check_fidelity(text: str, top3: list[dict], check_values: bool = True) -> Fi
         if found != f["effect"]:
             result.wrong_direction.append(f["feature"])
     result.ok = not result.missing and not result.wrong_direction and not result.contradictions
+    return result
+
+
+MAX_SENTENCE_WORDS = 30
+_ENDS_WITH_RISK = re.compile(r"\brisques?( de defaut)?$")
+
+
+def check_factor_sentence(sentence: str, factor: dict) -> FidelityResult:
+    """Contrôle d'UNE phrase de la génération structurée, consacrée à UN facteur.
+
+    En plus des règles 1 à 3 (mention, sens, non-contradiction), la phrase doit être unique, courte, porter un seul
+    verbe de sens et se terminer par « … le risque » : un commentaire ajouté (« tandis que votre situation
+    financière n'a pas été évaluée ») ou un second facteur est rejeté.
+    """
+    result = check_fidelity(sentence, [factor])
+    norm = normalize(sentence).strip()
+    body = norm.rstrip(".!? ")
+    if not body:
+        result.structure.append("vide")
+    else:
+        if re.search(r"[.!?;]", body):
+            result.structure.append("plusieurs_phrases")
+        if len(body.split()) > MAX_SENTENCE_WORDS:
+            result.structure.append("trop_longue")
+        if sum(_direction(w) is not None for w in re.findall(r"[a-z]+", body)) > 1:
+            result.structure.append("plusieurs_sens")
+        if not _ENDS_WITH_RISK.search(body):
+            result.structure.append("ajout_apres_le_sens")
+    result.ok = not (result.missing or result.wrong_direction or result.contradictions or result.structure)
     return result
