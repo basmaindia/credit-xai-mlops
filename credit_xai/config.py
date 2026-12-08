@@ -27,6 +27,17 @@ THEORETICAL_THRESHOLD = COST_FP / (COST_FP + COST_FN)  # ≈ 0,167
 # "validation"  : seuil minimisant le coût sur la validation.
 THRESHOLD_STRATEGY = os.getenv("THRESHOLD_STRATEGY", "theoretical")
 
+# Validation croisée stratifiée (sur train + validation, le test reste réservé) : métriques de référence
+CV_FOLDS = 5
+
+# Promotion « explainability-aware » :
+# - bloquée si l'additivité SHAP échoue ;
+# - AUC CV moyenne du candidat ≥ celle du champion − marge de non-infériorité (une petite perte est
+#   acceptable, p. ex. pour retirer des attributs sensibles ; l'écart-type CV est de l'ordre de 0,03) ;
+# - Spearman entre importances SHAP candidat/champion logué ; sous SPEARMAN_WARN : alerte non bloquante.
+AUC_NON_INFERIORITY_MARGIN = 0.01
+SPEARMAN_WARN = 0.8
+
 TOP_K = 3
 ADDITIVITY_TOL = 1e-4  # tolérance |base + Σ SHAP − marge| en log-odds
 

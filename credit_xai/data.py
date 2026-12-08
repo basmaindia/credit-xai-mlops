@@ -11,7 +11,7 @@ from credit_xai.config import DATA_DIR, SEED
 
 TARGET_POSITIVE = "bad"  # classe positive = défaut
 
-CATEGORICAL = [
+ALL_CATEGORICAL = [
     "checking_status", "credit_history", "purpose", "savings_status", "employment",
     "personal_status", "other_parties", "property_magnitude", "other_payment_plans",
     "housing", "job", "own_telephone", "foreign_worker",
@@ -20,24 +20,28 @@ NUMERIC = [
     "duration", "credit_amount", "installment_commitment", "residence_since",
     "age", "existing_credits", "num_dependents",
 ]
-FEATURES = CATEGORICAL + NUMERIC  # ordre des colonnes après encodage (et des valeurs SHAP)
+ALL_FEATURES = ALL_CATEGORICAL + NUMERIC
+
+# Conception responsable : attributs sensibles exclus du modèle (sexe/situation familiale, nationalité).
+# Ils restent dans les données chargées pour mesurer l'effet de leur retrait (CV avec / sans).
+SENSITIVE = ["personal_status", "foreign_worker"]
+CATEGORICAL = [c for c in ALL_CATEGORICAL if c not in SENSITIVE]
+FEATURES = CATEGORICAL + NUMERIC  # entrées du modèle, ordre des colonnes encodées et des valeurs SHAP
 
 
-def normalize(df: pd.DataFrame) -> pd.DataFrame:
-    """Schéma canonique des entrées : catégorielles en str, numériques en float, colonnes dans FEATURES."""
-    out = df[FEATURES].copy()
-    for col in CATEGORICAL:
-        out[col] = out[col].astype(str)
-    for col in NUMERIC:
-        out[col] = out[col].astype("float64")
+def normalize(df: pd.DataFrame, features: list[str] = FEATURES) -> pd.DataFrame:
+    """Schéma canonique : colonnes `features` (les autres sont ignorées), catégorielles en str, numériques en float."""
+    out = df[features].copy()
+    for col in features:
+        out[col] = out[col].astype(str) if col in ALL_CATEGORICAL else out[col].astype("float64")
     return out
 
 
 def load_credit() -> tuple[pd.DataFrame, pd.Series]:
-    """Renvoie X (schéma canonique) et y (1 = défaut / 'bad', 0 = 'good')."""
+    """Renvoie X (toutes les variables, y compris sensibles, schéma canonique) et y (1 = défaut 'bad')."""
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     ds = fetch_openml("credit-g", version=1, as_frame=True, data_home=str(DATA_DIR))
-    X = normalize(ds.data)
+    X = normalize(ds.data, ALL_FEATURES)
     y = (ds.target.astype(str) == TARGET_POSITIVE).astype(int).rename("default")
     return X, y
 

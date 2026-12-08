@@ -19,6 +19,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import mlflow  # noqa: E402
 import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
 import shap  # noqa: E402
 import sklearn  # noqa: E402
 import xgboost  # noqa: E402
@@ -36,7 +37,15 @@ from sklearn.metrics import (  # noqa: E402
 )
 
 from credit_xai import config  # noqa: E402
-from credit_xai.data import CATEGORICAL, FEATURES, NUMERIC, load_credit, split  # noqa: E402
+from credit_xai.data import (  # noqa: E402
+    ALL_CATEGORICAL,
+    CATEGORICAL,
+    FEATURES,
+    NUMERIC,
+    SENSITIVE,
+    load_credit,
+    split,
+)
 from credit_xai.explain import (  # noqa: E402
     additivity_error,
     global_importance,
@@ -48,6 +57,7 @@ from credit_xai.explain import (  # noqa: E402
     top_k,
 )
 from credit_xai.features import build_pipeline  # noqa: E402
+from credit_xai.governance import Candidate, cross_validate, decide_promotion, summarize_cv  # noqa: E402
 
 log = logging.getLogger("train")
 
@@ -154,19 +164,16 @@ def setup_mlflow(tracking_uri: str, artifact_root: str) -> str:
     return exp_id
 
 
-def maybe_promote(client: MlflowClient, version: str, new_auc: float) -> tuple[bool, str]:
-    """Promeut la version à l'alias champion si aucun champion ou AUC test ≥ champion actuel."""
+def load_champion(client: MlflowClient) -> tuple[object | None, Candidate | None]:
+    """Version champion actuelle et ses métriques + importance SHAP (artefact shap/shap_importance.csv)."""
     try:
-        current = client.get_model_version_by_alias(config.MODEL_NAME, config.CHAMPION_ALIAS)
+        mv = client.get_model_version_by_alias(config.MODEL_NAME, config.CHAMPION_ALIAS)
     except MlflowException:
-        current = None
-    if current is not None:
-        old_auc = client.get_run(current.run_id).data.metrics.get("test_auc", -np.inf)
-        if new_auc < old_auc:
-            return False, f"AUC {new_auc:.4f} < champion v{current.version} ({old_auc:.4f})"
-    client.set_registered_model_alias(config.MODEL_NAME, config.CHAMPION_ALIAS, version)
-    prev = f"v{current.version}" if current is not None else "aucun"
-    return True, f"promue (champion précédent : {prev})"
+        return None, None
+    metrics = client.get_run(mv.run_id).data.metrics
+    path = mlflow.artifacts.download_artifacts(run_id=mv.run_id, artifact_path="shap/shap_importance.csv")
+    importance = pd.read_csv(path, index_col="feature")["mean_abs_shap"]
+    return mv, Candidate(metrics=dict(metrics), importance=importance)
 
 
 def main(tracking_uri: str | None = None, artifact_root: str | None = None) -> dict:
@@ -175,8 +182,19 @@ def main(tracking_uri: str | None = None, artifact_root: str | None = None) -> d
     setup_mlflow(tracking_uri, artifact_root)
     client = MlflowClient()
 
-    X, y = load_credit()
-    s = split(X, y)
+    X_all, y = load_credit()
+    s = split(X_all[FEATURES], y)  # le modèle ne voit jamais les attributs sensibles
+
+    # --- validation croisée 5 plis sur train + validation (test réservé), avec / sans attributs sensibles
+    dev_idx = s.X_train.index.append(s.X_val.index)
+    cv = cross_validate(X_all.loc[dev_idx], y.loc[dev_idx], CATEGORICAL, NUMERIC)
+    cv_sens = cross_validate(X_all.loc[dev_idx], y.loc[dev_idx], ALL_CATEGORICAL, NUMERIC)
+    cv_metrics = {**summarize_cv(cv), **summarize_cv(cv_sens, "_with_sensitive")}
+    cv_metrics["cv_auc_delta_without_sensitive"] = cv_metrics["cv_auc_mean"] - cv_metrics["cv_auc_mean_with_sensitive"]
+    cv_metrics["cv_brier_delta_without_sensitive"] = (
+        cv_metrics["cv_brier_mean"] - cv_metrics["cv_brier_mean_with_sensitive"]
+    )
+
     pipeline = build_pipeline()
     pipeline.fit(s.X_train, s.y_train)
 
@@ -193,11 +211,13 @@ def main(tracking_uri: str | None = None, artifact_root: str | None = None) -> d
         additivity_error(shap_train, base, model_margin(pipeline, s.X_train)),
         additivity_error(shap_test, base, model_margin(pipeline, s.X_test)),
     )
-    if add_err > config.ADDITIVITY_TOL:
-        raise RuntimeError(f"Additivité SHAP violée : erreur max {add_err:.2e}")
+    additivity_ok = add_err <= config.ADDITIVITY_TOL  # sinon : enregistré mais promotion bloquée
     importance = global_importance(shap_test)
 
+    champion_mv, champion = load_champion(client)
+
     metrics = {
+        **cv_metrics,
         **classification_metrics("test", s.y_test.to_numpy(), p_test, threshold),
         **{k: v for k, v in classification_metrics("val", s.y_val.to_numpy(), p_val, threshold).items()
            if k.split("_", 1)[1] in {"auc", "logloss", "brier", "brier_baseline", "ece"}},
@@ -207,6 +227,7 @@ def main(tracking_uri: str | None = None, artifact_root: str | None = None) -> d
         "val_cost_at_0_5": th["val_cost_at_0_5"],
         "shap_base_value": base,
         "shap_additivity_max_error": add_err,
+        "shap_additivity_ok": float(additivity_ok),
         **{f"shap_mean_abs_{f}": float(v) for f, v in importance.items()},
     }
 
@@ -228,6 +249,11 @@ def main(tracking_uri: str | None = None, artifact_root: str | None = None) -> d
         "scale_pos_weight": "non utilisé (probabilités non faussées)",
         "shap_explainer": "TreeExplainer tree_path_dependent, sortie log-odds",
         "reference_set": "train",
+        "excluded_sensitive_features": ",".join(SENSITIVE),
+        "cv_folds": config.CV_FOLDS,
+        "cv_scope": "train + validation (800), test réservé",
+        "promotion_metric": "cv_auc_mean",
+        "auc_non_inferiority_margin": config.AUC_NON_INFERIORITY_MARGIN,
     }
 
     with mlflow.start_run(run_name="xgb-shap") as run, tempfile.TemporaryDirectory() as tmp:
@@ -255,7 +281,22 @@ def main(tracking_uri: str | None = None, artifact_root: str | None = None) -> d
         curves = {"validation": (s.y_val, p_val), "test": (s.y_test, p_test)}
         plot_reliability(curves, eval_dir / "reliability_curve.png")
         plot_cost_curve(th, eval_dir / "cost_vs_threshold.png")
+        pd.concat([cv.assign(variant="sans_sensibles"), cv_sens.assign(variant="avec_sensibles")]).to_csv(
+            eval_dir / "cv_folds.csv", index=False
+        )
         mlflow.log_artifacts(str(eval_dir), "evaluation")
+        mlflow.log_dict(
+            {
+                "excluded_features": SENSITIVE,
+                "rationale": "attributs sensibles (sexe/situation familiale, travailleur étranger) exclus du modèle",
+                "cv_folds": config.CV_FOLDS,
+                "without_sensitive": summarize_cv(cv),
+                "with_sensitive": summarize_cv(cv_sens),
+                "auc_delta_without_minus_with": cv_metrics["cv_auc_delta_without_sensitive"],
+                "brier_delta_without_minus_with": cv_metrics["cv_brier_delta_without_sensitive"],
+            },
+            "responsible_ai/sensitive_features_comparison.json",
+        )
 
         # --- explications globales
         shap_dir = tmp / "shap"
@@ -336,15 +377,28 @@ def main(tracking_uri: str | None = None, artifact_root: str | None = None) -> d
             "shap_version": shap.__version__,
             "xgboost_version": xgboost.__version__,
             "test_auc": f"{metrics['test_auc']:.4f}",
+            "cv_auc": f"{metrics['cv_auc_mean']:.4f} ± {metrics['cv_auc_std']:.4f}",
+            "excluded_features": ",".join(SENSITIVE),
         }.items():
             client.set_model_version_tag(config.MODEL_NAME, version, key, val)
         client.update_model_version(
             config.MODEL_NAME, version,
             description=f"XGBoost + TreeExplainer embarqué. Seuil {threshold:.3f} ({config.THRESHOLD_STRATEGY}). "
-                        f"AUC test {metrics['test_auc']:.3f}, Brier {metrics['test_brier']:.3f}.",
+                        f"AUC CV {metrics['cv_auc_mean']:.3f} ± {metrics['cv_auc_std']:.3f}, "
+                        f"AUC test {metrics['test_auc']:.3f}, "
+                        f"Brier {metrics['test_brier']:.3f}. Sans attributs sensibles ({', '.join(SENSITIVE)}).",
         )
-        promoted, reason = maybe_promote(client, version, metrics["test_auc"])
-        mlflow.set_tags({"registered_version": version, "promoted_champion": str(promoted)})
+        decision = decide_promotion(Candidate(metrics, importance, additivity_ok), champion)
+        if decision.spearman is not None:
+            mlflow.log_metric("shap_rank_spearman_vs_champion", decision.spearman)
+        if decision.promote:
+            client.set_registered_model_alias(config.MODEL_NAME, config.CHAMPION_ALIAS, version)
+        promoted = decision.promote
+        prev = f"v{champion_mv.version}" if champion_mv is not None else "aucun"
+        reason = " ; ".join(decision.reasons) + f" (champion précédent : {prev})"
+        client.set_model_version_tag(config.MODEL_NAME, version, "promotion", reason)
+        mlflow.set_tags({"registered_version": version, "promoted_champion": str(promoted),
+                         "promotion_decision": reason, "compared_to_champion": prev})
 
     log.info("run %s — version %s %s", run_id, version, reason)
     return {
@@ -352,6 +406,9 @@ def main(tracking_uri: str | None = None, artifact_root: str | None = None) -> d
         "model_version": version,
         "promoted": promoted,
         "promotion_reason": reason,
+        "decision": decision,
+        "cv": cv,
+        "cv_with_sensitive": cv_sens,
         "metrics": metrics,
         "params": params,
         "threshold": th,
@@ -376,4 +433,9 @@ if __name__ == "__main__":
     print(f"AUC test {m['test_auc']:.3f} | Brier {m['test_brier']:.3f} (base {m['test_brier_baseline']:.3f}) "
           f"| ECE {m['test_ece']:.3f} | seuil {res['threshold']['threshold']:.3f} "
           f"| coût test {m['test_cost']:.0f} (à 0,5 : {m['test_cost_at_0_5']:.0f})")
+    print(f"CV 5 plis : AUC {m['cv_auc_mean']:.3f} ± {m['cv_auc_std']:.3f} | Brier {m['cv_brier_mean']:.3f} "
+          f"± {m['cv_brier_std']:.3f} | avec attributs sensibles : AUC {m['cv_auc_mean_with_sensitive']:.3f} "
+          f"(Δ {m['cv_auc_delta_without_sensitive']:+.4f})")
+    if res["decision"].spearman is not None:
+        print(f"Spearman importance SHAP vs champion : {res['decision'].spearman:.3f}")
     print("Top-5 SHAP global :", ", ".join(f"{f} ({v:.3f})" for f, v in res["importance"].head(5).items()))

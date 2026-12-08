@@ -76,8 +76,12 @@ notebooks/, report/         # EDA/SHAP, rapport + captures
 ## Décisions (validées)
 
 ### Données, modèle, seuil
-- Cible : probabilité de défaut = P(`bad`). Split stratifié train / validation / test, graine fixée.
-- Encodage : `OrdinalEncoder` (inconnues → -1), **une colonne par variable d'origine** → 20 valeurs SHAP
+- Cible : probabilité de défaut = P(`bad`). Split stratifié 60/20/20 train / validation / test, graine 42.
+- **Validation croisée stratifiée 5 plis** sur train + validation (800 lignes, test réservé) : AUC et Brier
+  moyenne ± écart-type = **métriques de référence** (`cv_auc_mean` sert à la promotion).
+- **Attributs sensibles exclus du modèle** : `personal_status` (sexe/situation familiale) et `foreign_worker`
+  → 18 variables (voir « Conception responsable »).
+- Encodage : `OrdinalEncoder` (inconnues → -1), **une colonne par variable d'origine** → 18 valeurs SHAP
   lisibles, top-3 et PSI par variable directs. Pipeline sklearn `encodeur + XGBClassifier`.
 - **Pas de `scale_pos_weight`** (fausserait les probabilités renvoyées par l'API). Le déséquilibre (70/30) est
   géré par le **seuil de décision** issu de la matrice de coût du German Credit (FN = 5 × FP) :
@@ -102,6 +106,28 @@ notebooks/, report/         # EDA/SHAP, rapport + captures
 - Registre `credit-risk`, alias `champion`, tags de version (`model_version`, `run_id`, seuil, versions libs).
 - Test CI **obligatoire** : recharger le pyfunc depuis le registre, vérifier additivité et égalité des
   SHAP avec l'explainer d'origine.
+
+### Conception responsable (à citer dans le rapport)
+- `personal_status` et `foreign_worker` sont retirés du modèle (risque de discrimination directe ; l'API ne
+  les demande pas). Ils restent chargés uniquement pour mesurer l'effet de leur retrait.
+- Comparaison CV 5 plis, mêmes plis (v3, run `4d40ae7e…`), artefact `responsible_ai/sensitive_features_comparison.json` :
+
+  | Variante | AUC CV | Brier CV |
+  |---|---|---|
+  | Sans attributs sensibles (retenue) | 0,7831 ± 0,0307 | 0,1675 ± 0,0162 |
+  | Avec attributs sensibles | 0,7836 ± 0,0281 | 0,1702 ± 0,0173 |
+  | Écart (sans − avec) | −0,0004 | −0,0026 (meilleur) |
+
+  → aucun coût de performance mesurable (écart ≪ écart-type). Limite à discuter : le retrait n'élimine pas
+  les proxys éventuels (`age`, `job`, `housing`…) ; une analyse d'équité par groupe serait un prolongement.
+
+### Promotion « explainability-aware » (`credit_xai/governance.py`)
+- **Bloquée** si l'additivité SHAP échoue (version quand même enregistrée, tag `promotion`).
+- AUC CV moyenne candidat ≥ champion − **0,01** (marge de non-infériorité ; repli sur `test_auc` si le
+  champion n'a pas de CV, cas de v2 → v3).
+- **Spearman** entre importances mean|SHAP| candidat / champion (variables communes) logué
+  (`shap_rank_spearman_vs_champion`) ; < 0,8 → alerte non bloquante. v3 vs v2 : 0,990.
+- Décision écrite en tag de version `promotion` et en tag du run `promotion_decision`.
 
 ### ⚠ Bug SHAP documenté (à citer dans le rapport)
 - shap **0.50.0 et 0.51.0** : `TreeExplainer.save()` puis `shap.Explainer.load()` échoue avec
