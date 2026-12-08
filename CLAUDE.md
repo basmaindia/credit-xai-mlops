@@ -85,8 +85,12 @@ notebooks/, report/         # EDA/SHAP, rapport + captures
   lisibles, top-3 et PSI par variable directs. Pipeline sklearn `encodeur + XGBClassifier`.
 - **Pas de `scale_pos_weight`** (fausserait les probabilités renvoyées par l'API). Le déséquilibre (70/30) est
   géré par le **seuil de décision** issu de la matrice de coût du German Credit (FN = 5 × FP) :
-  seuil théorique 1/(1+5) ≈ 0,167, confirmé/ajusté en minimisant le coût sur la **validation** ;
-  le seuil retenu est logué (param + tag du modèle).
+  seuil théorique 1/(1+5) ≈ 0,167, **confirmé sur les 800 prédictions hors pli de la CV** (validation
+  seule = 200 lignes, trop bruitée). Règle (`governance.select_threshold`) : garder 0,167 si coût OOF au
+  théorique ≤ 1,05 × coût OOF optimal, sinon prendre l'optimum OOF. Logués : courbe coût/seuil (OOF +
+  validation), les deux seuils, coûts, excès, règle appliquée (param `threshold_rule`, tag de version).
+  Résultat v4 : optimum OOF 0,16 (coût 425) vs théorique 0,167 (coût 427, +0,5 %) → **0,167 conservé**
+  (coût OOF à 0,5 : 698).
 - **Calibration** vérifiée et loguée : Brier score + courbe de fiabilité (artefact PNG), avec AUC, coût.
 
 ### SHAP et MLflow
@@ -139,11 +143,23 @@ notebooks/, report/         # EDA/SHAP, rapport + captures
 - Preuves du diagnostic : `scripts/checks/` (smoke_mlflow_shap.py, shap_roundtrip.py, pyfunc_explainer.py).
 
 ### API
-- Charge le pyfunc unique `models:/credit-risk@champion` (modèle + explainer de la même version par
-  construction) et lit la version/`run_id` dans le registre.
-- `/health` affiche statut, version du modèle, version de l'explainer, seuil.
-- `/predict` → probabilité, décision, top-3 SHAP (triés par |SHAP| décroissant, départage stable par nom).
-- Journalisation JSONL `logs/predictions.jsonl` (entrées, proba, SHAP, version, horodatage).
+- `app.py` (factory `create_app`) + `credit_xai/service.py` + `credit_xai/schema.py`. Lancement :
+  `uvicorn app:app --port 8000` (config `.claude/launch.json` : `credit-api`).
+- Chargement **unique** au démarrage du pyfunc `models:/credit-risk@champion`, préchauffage par une
+  prédiction factice, puis **contrôles** : explainer = TreeExplainer, additivité sur le préchauffage,
+  variables SHAP = entrées du modèle, `run_id` / tag `model_version` / tag `threshold` du registre cohérents.
+  Démarrage **refusé** si un contrôle échoue.
+- Schéma Pydantic des 18 variables, modalités en `Literal`, bornes numériques, `extra="forbid"` (envoyer
+  `personal_status`/`foreign_worker` → 422).
+- `POST /predict` → probabilité, décision, seuil, top-3 (variable, libellé, valeur saisie, contribution,
+  sens), valeur de base, **SHAP complets** (additivité vérifiable sur la réponse), version, run_id.
+- `POST /explain/text` → idem + `text`, `source` (`llm`/`fallback`), `llm_model`.
+- `GET /health` → statut, version, run_id, seuil, `model_explainer_match` + détail des contrôles, Ollama.
+- En-tête `X-Process-Time-ms`. Journalisation JSONL `logs/predictions.jsonl` (horodatage, id, endpoint,
+  version, run_id, entrées, proba, décision, seuil, base, SHAP complets, latence).
+- Latence `/predict` mesurée (`scripts/demo_requests.py latence`, n=300, CPU local) : p50 ≈ 105 ms,
+  **p95 ≈ 130 ms**, p99 ≈ 170 ms.
+- MLflow 3.18 : `ModelVersion.version` est un **int**.
 
 ### Monitoring
 - PSI : 10 bins par quantiles de la référence, epsilon 1e-6 ; catégorielles → fréquences par modalité.
@@ -158,8 +174,15 @@ notebooks/, report/         # EDA/SHAP, rapport + captures
 - Rapport Evidently HTML (API récente `from evidently import Report`), référence vs courant.
 
 ### Bonus XAI + GenAI
-- `/explain/text` : **Ollama local** ; détecte les modèles disponibles (`/api/tags`), sinon `llama3.2`.
-- Texte de secours déterministe (gabarit) si Ollama absent ou en erreur. **La CI n'utilise que le secours.**
+- `/explain/text` : **Ollama local** (`credit_xai/narrator.py`) ; `OLLAMA_MODEL` s'il est installé, sinon un
+  `llama3.2*` installé, sinon le premier installé, sinon `llama3.2`. Détection mise en cache 30 s.
+- Le LLM ne reçoit que décision, probabilité, seuil et top-3 (libellés + sens, **sans** contributions chiffrées :
+  il recopiait les log-odds) ; consigne « un paragraphe, 2 phrases, aucun autre facteur ».
+- Texte de secours déterministe si Ollama désactivé (`LLM_ENABLED=0`), absent, en erreur, trop lent
+  (`OLLAMA_TIMEOUT`, défaut 8 s) ou réponse vide/trop longue. **La CI n'utilise que le secours.**
+- ⚠ Constat (CPU local, llama3.2 3B ≈ 9 tokens/s) : une explication prend **20–30 s** → avec le timeout de 8 s
+  l'API renvoie toujours le secours. Le chemin LLM fonctionne (vérifié avec un timeout de 90 s), mais le texte
+  oublie parfois le 3ᵉ facteur.
 
 ### CI / Docker
 - CI : install → `train.py` → ruff → pytest (dont validation des explications) → `docker build`.
