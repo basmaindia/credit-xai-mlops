@@ -161,17 +161,53 @@ notebooks/, report/         # EDA/SHAP, rapport + captures
   **p95 ≈ 130 ms**, p99 ≈ 170 ms.
 - MLflow 3.18 : `ModelVersion.version` est un **int**.
 
-### Monitoring
-- PSI : 10 bins par quantiles de la référence, epsilon 1e-6 ; catégorielles → fréquences par modalité.
+### Monitoring (`credit_xai/drift.py`, `monitoring/`)
+- Référence = entrées + SHAP du **train** consignés dans le run du champion (`monitoring/*.parquet`), chargés
+  depuis MLflow via l'alias `champion`.
+- PSI : déciles de la référence (bornes dédoublonnées), epsilon 1e-6 ; catégorielles → fréquences par modalité.
   Seuils : < 0,1 stable · 0,1–0,25 modéré · > 0,25 dérive significative.
-- PSI calculé sur les **entrées** et sur les **valeurs SHAP** par variable.
-- **Stabilité du classement global** : corrélation de Spearman entre mean|SHAP| de référence et du lot.
-- `monitoring/simulate.py`, trois scénarios :
-  1. `normal` : aucune alerte (PSI < 0,1 attendu, Spearman élevé) ;
-  2. `drift_important` : dérive d'une variable importante → PSI entrée **et** PSI SHAP élevés ;
-  3. `drift_unimportant` : dérive d'une variable peu importante → PSI entrée élevé, PSI SHAP faible
-     (montre que la dérive des entrées n'implique pas une dérive des explications).
-- Rapport Evidently HTML (API récente `from evidently import Report`), référence vs courant.
+- PSI sur les **entrées** et sur les **valeurs SHAP** par variable + **Spearman** des importances mean|SHAP|
+  (< 0,8 → explications au moins « modéré »). Statuts entrées / explications / global (le pire des deux).
+- ⚠ **PSI SHAP « matériel » (décision de conception, à citer dans le rapport)** : le PSI ignore l'échelle. Une
+  variable peu importante (SHAP ≈ ±0,03 log-odds) dont l'entrée dérive voit ses SHAP changer de décile → PSI
+  SHAP brut 0,37 pour `existing_credits`, fausse alerte. Pour les SHAP, les bornes plus proches que
+  **δ = 0,1 log-odds** (≈ 2 points de probabilité) sont regroupées (amas denses supprimés, groupes étendus
+  sous-échantillonnés) : seuls les changements de contribution significatifs comptent. Le PSI SHAP brut est
+  aussi calculé et logué (`psi_shap_raw`).
+- `monitoring/simulate.py` : 3 lots de 200 dossiers (jeu de test, graine 42) envoyés à `/predict` (API en
+  processus via TestClient), **un journal par scénario** `logs/monitoring/<scénario>.jsonl` :
+  1. `normal` : test tel quel ;
+  2. `drift_important` : `duration` + 12 mois (2ᵉ variable par importance) ;
+  3. `drift_unimportant` : 70 % des dossiers à ≥ 3 crédits (`existing_credits`, dernière par importance).
+- `monitoring/psi_report.py` : CSV par scénario, `summary.json`, `psi_heatmap.png` (entrées vs SHAP, bleu
+  séquentiel en 3 classes aux seuils), `importance_shift.png` ; run MLflow `monitoring-v<version>` dans
+  l'expérience **`credit-risk-monitoring`** (tags `monitored_model_version`/`monitored_run_id`, métriques par
+  scénario et par variable, rapport en artefact, métriques résumées rattachées au LoggedModel via `model_id`) ;
+  tags `last_monitoring_run`/`last_monitoring_status` sur la version surveillée.
+- `monitoring/evidently_report.py` : HTML Evidently (DataDriftPreset, méthode PSI, seuil 0,25) sur entrées +
+  colonnes `shap_*`, un par scénario (~5,5 Mo chacun ; exemple versionné
+  `monitoring/reports/example_evidently_drift_important.html`). Colonnes en dérive : normal 0/36,
+  drift_important 5/36, drift_unimportant 2/36 (Evidently utilise le PSI brut → il signale aussi
+  `shap_existing_credits`, la fausse alerte que notre PSI SHAP à largeur minimale écarte).
+- ⚠ Evidently 0.7.23 (dernière version) est incompatible avec pandas 3 (import de
+  `pandas.core.dtypes.common.infer_dtype_from_object`, supprimée) → cale `monitoring/_pandas_compat.py`
+  appliquée avant l'import (paresseux) d'evidently ; alternative écartée : pandas 2.3 pour tout le projet.
+- ⚠ MLflow 3.18 : `ModelVersion.model_id` vide → LoggedModel retrouvé via `search_logged_models`
+  (`experiment_ids` obligatoire) pour y rattacher les métriques de monitoring.
+- Ordre d'exécution : `python -m monitoring.simulate` → `python -m monitoring.evidently_report` →
+  `python -m monitoring.psi_report` (logue aussi les HTML Evidently dans le run MLflow).
+- Résultats (v4, 08/12/2026) :
+
+  | Scénario | PSI entrée max | PSI SHAP max (δ) | PSI SHAP brut max | Spearman | Statut entrées / SHAP / global |
+  |---|---|---|---|---|---|
+  | normal | 0,087 (purpose) | 0,081 (duration) | 0,086 | 0,998 | stable / stable / stable |
+  | drift_important | 4,96 (duration) | 4,00 (duration) | 4,01 | 0,992 | dérive / dérive / dérive |
+  | drift_unimportant | 0,91 (existing_credits) | 0,071 (duration) | 0,368 | 0,996 | dérive / stable / dérive |
+
+  Observation : décaler seulement `duration` fait aussi dériver les SHAP de `savings_status` (0,45),
+  `installment_commitment` (0,33) et `checking_status` (0,30) — entrées inchangées — via les interactions des
+  arbres. Bruit d'échantillonnage (bootstrap n = 200 du train) : PSI entrée max 0,04–0,17, PSI SHAP max 0,06–0,13
+  → les seuils fixes sont limites pour des lots de 200 ; le lot `normal` réel reste < 0,1.
 
 ### Bonus XAI + GenAI
 - `/explain/text` : **Ollama local** (`credit_xai/narrator.py`) ; `OLLAMA_MODEL` s'il est installé, sinon un

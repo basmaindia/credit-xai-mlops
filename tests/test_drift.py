@@ -1,0 +1,138 @@
+"""Monitoring : PSI, statuts, scénarios de dérive et chaîne simulation → rapport → MLflow."""
+from __future__ import annotations
+
+import json
+
+import mlflow
+import numpy as np
+import pandas as pd
+import pytest
+
+from credit_xai.data import CATEGORICAL
+from credit_xai.drift import (
+    PSI_DRIFT,
+    PSI_STABLE,
+    SHAP_MIN_WIDTH,
+    drift_summary,
+    psi_categorical,
+    psi_numeric,
+    psi_status,
+    quantile_edges,
+)
+from credit_xai.explain import shap_values
+from monitoring.common import IMPORTANT_FEATURE, SCENARIOS, UNIMPORTANT_FEATURE, make_batch
+
+
+# --------------------------------------------------------------------------- PSI unitaires
+def test_psi_identical_is_zero():
+    x = np.random.default_rng(0).normal(size=1000)
+    assert psi_numeric(x, x) == pytest.approx(0, abs=1e-9)
+    assert psi_categorical(list("aabbc"), list("aabbc")) == pytest.approx(0, abs=1e-9)
+
+
+def test_psi_same_distribution_is_small_and_shift_is_large():
+    rng = np.random.default_rng(1)
+    ref = rng.normal(size=2000)
+    assert psi_numeric(ref, rng.normal(size=2000)) < PSI_STABLE
+    assert psi_numeric(ref, rng.normal(loc=1.0, size=2000)) > PSI_DRIFT
+
+
+def test_psi_categorical_new_category_counts():
+    assert psi_categorical(["a"] * 90 + ["b"] * 10, ["a"] * 50 + ["c"] * 50) > PSI_DRIFT
+
+
+def test_min_width_merges_close_edges():
+    ref = np.r_[np.linspace(0, 0.05, 500), np.linspace(1, 2, 500)]
+    assert len(quantile_edges(ref)) == 9
+    assert len(quantile_edges(ref, min_width=0.1)) < 9
+    # une dérive minuscule à l'intérieur d'une zone < min_width n'est pas comptée
+    cur = np.r_[np.full(500, 0.05), np.linspace(1, 2, 500)]
+    assert psi_numeric(ref, cur) > PSI_DRIFT
+    assert psi_numeric(ref, cur, min_width=SHAP_MIN_WIDTH) < PSI_STABLE
+
+
+def test_psi_status_thresholds():
+    assert [psi_status(v) for v in (0.05, 0.1, 0.25, 0.26)] == ["stable", "modéré", "modéré", "dérive"]
+
+
+# --------------------------------------------------------------------------- scénarios (modèle entraîné)
+@pytest.fixture(scope="module")
+def scenario_results(trained):
+    pipe, expl, s = trained["pipeline"], trained["explainer"], trained["split"]
+    ref_shap, _ = shap_values(pipe, expl, s.X_train)
+    out = {}
+    for name in SCENARIOS:
+        batch = make_batch(name, s.X_test)
+        cur_shap, _ = shap_values(pipe, expl, batch)
+        out[name] = drift_summary(s.X_train, batch, ref_shap, cur_shap, CATEGORICAL)
+    return out
+
+
+def test_normal_batch_has_no_alert(scenario_results):
+    r = scenario_results["normal"]
+    assert r["max_psi_input"] < PSI_STABLE
+    assert r["max_psi_shap"] < PSI_STABLE
+    assert r["spearman_importance"] > 0.95
+    assert r["status"] == "stable"
+
+
+def test_drift_on_important_feature_moves_inputs_and_explanations(scenario_results):
+    t = scenario_results["drift_important"]["table"]
+    assert t.loc[IMPORTANT_FEATURE, "psi_input"] > PSI_DRIFT
+    assert t.loc[IMPORTANT_FEATURE, "psi_shap"] > PSI_DRIFT
+    assert scenario_results["drift_important"]["status_shap"] == "dérive"
+
+
+def test_drift_on_unimportant_feature_leaves_explanations_stable(scenario_results):
+    r = scenario_results["drift_unimportant"]
+    t = r["table"]
+    assert t.loc[UNIMPORTANT_FEATURE, "psi_input"] > PSI_DRIFT
+    assert t.loc[UNIMPORTANT_FEATURE, "psi_shap"] < PSI_STABLE
+    assert r["max_psi_shap"] < PSI_STABLE
+    assert r["status_input"] == "dérive" and r["status_shap"] == "stable"
+    # le PSI SHAP brut (sans largeur minimale) aurait signalé une fausse dérive d'explication
+    assert t.loc[UNIMPORTANT_FEATURE, "psi_shap_raw"] > t.loc[UNIMPORTANT_FEATURE, "psi_shap"]
+
+
+def test_unimportant_feature_is_really_unimportant(trained):
+    imp = trained["importance"]
+    assert imp.index[-1] == UNIMPORTANT_FEATURE
+    assert IMPORTANT_FEATURE in imp.index[:3]
+
+
+# --------------------------------------------------------------------------- chaîne complète via l'API
+def test_simulate_report_and_mlflow_run(trained, tmp_path):
+    from monitoring import psi_report
+    from monitoring.simulate import simulate
+
+    log_dir, out_dir = tmp_path / "logs", tmp_path / "reports"
+    paths = simulate(n=20, tracking_uri=trained["tracking_uri"], log_dir=log_dir)
+    assert set(paths) == set(SCENARIOS)
+    for p in paths.values():
+        lines = p.read_text(encoding="utf-8").splitlines()
+        assert len(lines) == 20 and "shap" in json.loads(lines[0])
+
+    summary = psi_report.main(tracking_uri=trained["tracking_uri"], log_dir=log_dir, out_dir=out_dir)
+    for f in ("summary.json", "psi_heatmap.png", "importance_shift.png", *(f"psi_{s}.csv" for s in SCENARIOS)):
+        assert (out_dir / f).exists(), f
+    saved = json.loads((out_dir / "summary.json").read_text(encoding="utf-8"))
+    assert set(saved["scenarios"]) == set(SCENARIOS)
+    assert pd.read_csv(out_dir / "psi_normal.csv").shape[0] == len(trained["importance"])
+
+    run = mlflow.MlflowClient(tracking_uri=trained["tracking_uri"]).get_run(summary["mlflow_run_id"])
+    assert run.data.tags["run_type"] == "monitoring"
+    assert run.data.tags["monitored_run_id"] == summary["model"]["run_id"]
+    assert "drift_important_max_psi_shap" in run.data.metrics
+
+
+def test_evidently_report_inputs_and_shap(trained, tmp_path):
+    from monitoring import evidently_report
+    from monitoring.simulate import simulate
+
+    log_dir = tmp_path / "logs"
+    simulate(scenarios=["drift_important"], n=40, tracking_uri=trained["tracking_uri"], log_dir=log_dir)
+    paths = evidently_report.main(tracking_uri=trained["tracking_uri"], log_dir=log_dir, out_dir=tmp_path,
+                                  scenarios=["drift_important"])
+    html = paths["drift_important"].read_text(encoding="utf-8")
+    assert "shap_duration" in html and "duration" in html  # entrées et SHAP dans le même rapport
+    assert "Drifted Columns" in html

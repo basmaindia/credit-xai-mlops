@@ -1,0 +1,74 @@
+{
+  "generated_at": "2026-12-08T01:49:37.875090+00:00",
+  "model": {
+    "name": "credit-risk",
+    "version": "4",
+    "run_id": "d1ac1a0c2e8c4f3394448af890eb75b5"
+  },
+  "reference": {
+    "source": "train du run champion",
+    "n": 600
+  },
+  "thresholds": {
+    "psi_stable": 0.1,
+    "psi_drift": 0.25,
+    "shap_min_width_log_odds": 0.1,
+    "spearman_alert": 0.8
+  },
+  "scenarios": {
+    "normal": {
+      "n": 200,
+      "max_psi_input": 0.08703876969769668,
+      "max_psi_input_feature": "purpose",
+      "max_psi_shap": 0.08068671219809434,
+      "max_psi_shap_feature": "duration",
+      "max_psi_shap_raw": 0.08644306350091753,
+      "spearman_importance": 0.9979360165118679,
+      "status_input": "stable",
+      "status_shap": "stable",
+      "status": "stable",
+      "model_versions_in_log": [
+        "4"
+      ],
+      "mean_probability": 0.32014227339765056,
+      "refusal_rate": 0.575,
+      "description": "Lot de production sans dérive : les 200 dossiers du jeu de test, tels quels."
+    },
+    "drift_important": {
+      "n": 200,
+      "max_psi_input": 4.96184082622748,
+      "max_psi_input_feature": "duration",
+      "max_psi_shap": 3.9984564897089334,
+      "max_psi_shap_feature": "duration",
+      "max_psi_shap_raw": 4.011487566484415,
+      "spearman_importance": 0.9917440660474718,
+      "status_input": "dérive",
+      "status_shap": "dérive",
+      "status": "dérive",
+      "model_versions_in_log": [
+        "4"
+      ],
+      "mean_probability": 0.4086023569968529,
+      "refusal_rate": 0.65,
+      "description": "Dérive d'une variable importante : durée des crédits allongée de 12 mois (duration, 2e variable par importance SHAP)."
+    },
+    "drift_unimportant": {
+      "n": 200,
+      "max_psi_input": 0.9078648087897935,
+      "max_psi_input_feature": "existing_credits",
+      "max_psi_shap": 0.07055948406210391,
+      "max_psi_shap_feature": "duration",
+      "max_psi_shap_raw": 0.3675525764698283,
+      "spearman_importance": 0.9958720330237358,
+      "status_input": "dérive",
+      "status_shap": "stable",
+      "status": "dérive",
+      "model_versions_in_log": [
+        "4"
+      ],
+      "mean_probability": 0.32313507225597277,
+      "refusal_rate": 0.57,
+      "description": "Dérive d'une variable peu importante : 70 % des dossiers déclarent au moins 3 crédits dans la banque (existing_credits, dernière variable par importance SHAP)."
+    }
+  }
+}

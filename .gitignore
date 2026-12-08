@@ -14,6 +14,7 @@ mlartifacts/
 # Données (téléchargées via fetch_openml) et sorties générées
 data/
 monitoring/reports/*.html
+!monitoring/reports/example_*.html
 logs/
 
 # IDE / OS
