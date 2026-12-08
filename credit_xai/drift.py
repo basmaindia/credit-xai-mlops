@@ -22,6 +22,8 @@ PSI_EPS = 1e-6
 PSI_STABLE = 0.10
 PSI_DRIFT = 0.25
 SHAP_MIN_WIDTH = 0.10  # log-odds
+NOISE_BOOTSTRAPS = 500  # lots tirés de la référence pour calibrer le plancher de bruit
+NOISE_QUANTILE = 0.95
 SPEARMAN_ALERT = 0.80  # stabilité du classement global des importances SHAP
 STATUS_ORDER = {"stable": 0, "modéré": 1, "dérive": 2}
 
@@ -92,8 +94,59 @@ def psi_frame(
     return pd.Series(out, name="psi")
 
 
-def psi_status(psi: float) -> str:
-    return "stable" if psi < PSI_STABLE else ("modéré" if psi <= PSI_DRIFT else "dérive")
+def psi_status(psi: float, drift_threshold: float = PSI_DRIFT) -> str:
+    """stable < 0,1 ≤ modéré ≤ seuil d'alerte < dérive (seuil = max(0,25 ; plancher de bruit))."""
+    return "stable" if psi < PSI_STABLE else ("modéré" if psi <= drift_threshold else "dérive")
+
+
+# --------------------------------------------------------------------------- plancher de bruit (bootstrap)
+def _bin_codes(ref: pd.Series, categorical: bool, min_width: float) -> tuple[np.ndarray, int]:
+    """Classe PSI de chaque ligne de référence (mêmes classes que psi_numeric / psi_categorical)."""
+    if categorical:
+        codes, uniques = pd.factorize(ref.astype(str))
+        return codes, len(uniques)
+    edges = quantile_edges(ref.to_numpy(dtype=float), min_width=min_width)
+    return np.searchsorted(edges, ref.to_numpy(dtype=float), side="right"), len(edges) + 1
+
+
+def _max_psi_bootstrap(ref: pd.DataFrame, categorical: set[str], min_width: float, n: int,
+                       n_boot: int, rng: np.random.Generator) -> np.ndarray:
+    cols = [_bin_codes(ref[c], c in categorical, min_width) for c in ref.columns]
+    p_refs = [np.bincount(codes, minlength=k) / len(codes) for codes, k in cols]
+    out = np.empty(n_boot)
+    for b in range(n_boot):
+        idx = rng.integers(0, len(ref), n)
+        out[b] = max(_psi(p_ref, np.bincount(codes[idx], minlength=k) / n)
+                     for (codes, k), p_ref in zip(cols, p_refs, strict=True))
+    return out
+
+
+def noise_floor(
+    ref_inputs: pd.DataFrame,
+    ref_shap: pd.DataFrame,
+    n: int,
+    categorical: list[str],
+    n_boot: int = NOISE_BOOTSTRAPS,
+    quantile: float = NOISE_QUANTILE,
+    seed: int = 0,
+) -> dict:
+    """Plancher de bruit : p95 du PSI max (toutes variables) sur `n_boot` lots de taille `n` tirés AVEC remise
+    dans la référence (donc sans dérive). Seuil d'alerte = max(PSI_DRIFT, p95), pour les entrées et les SHAP."""
+    rng = np.random.default_rng(seed)
+    boot_in = _max_psi_bootstrap(ref_inputs, set(categorical), 0.0, n, n_boot, rng)
+    boot_sh = _max_psi_bootstrap(ref_shap, set(), SHAP_MIN_WIDTH, n, n_boot, rng)
+    p_in, p_sh = float(np.quantile(boot_in, quantile)), float(np.quantile(boot_sh, quantile))
+    return {
+        "n": n,
+        "n_boot": n_boot,
+        "quantile": quantile,
+        "input_p95": p_in,
+        "shap_p95": p_sh,
+        "input_median": float(np.median(boot_in)),
+        "shap_median": float(np.median(boot_sh)),
+        "input_threshold": max(PSI_DRIFT, p_in),
+        "shap_threshold": max(PSI_DRIFT, p_sh),
+    }
 
 
 def worst(*statuses: str) -> str:
@@ -113,21 +166,26 @@ def drift_summary(
     ref_shap: pd.DataFrame,
     cur_shap: pd.DataFrame,
     categorical: list[str],
+    floor: dict | None = None,
 ) -> dict:
-    """PSI entrées + PSI SHAP par variable, Spearman, statuts (entrées, explications, global)."""
+    """PSI entrées + PSI SHAP par variable, Spearman, statuts (entrées, explications, global).
+
+    `floor` (cf. noise_floor) fixe les seuils d'alerte max(0,25 ; p95 bootstrap) ; sans lui : 0,25."""
+    thr_in = floor["input_threshold"] if floor else PSI_DRIFT
+    thr_sh = floor["shap_threshold"] if floor else PSI_DRIFT
     psi_in = psi_frame(ref_inputs, cur_inputs, categorical)
     psi_sh = psi_frame(ref_shap, cur_shap, min_width=SHAP_MIN_WIDTH)  # SHAP : numériques, PSI « matériel »
     psi_sh_raw = psi_frame(ref_shap, cur_shap)
     rho = ranking_spearman(ref_shap, cur_shap)
-    input_status = psi_status(psi_in.max())
-    shap_status = psi_status(psi_sh.max())
+    input_status = psi_status(psi_in.max(), thr_in)
+    shap_status = psi_status(psi_sh.max(), thr_sh)
     if rho < SPEARMAN_ALERT:
         shap_status = worst(shap_status, "modéré")
     table = pd.DataFrame({"psi_input": psi_in, "psi_shap": psi_sh, "psi_shap_raw": psi_sh_raw})
     table["mean_abs_shap_ref"] = ref_shap.abs().mean()
     table["mean_abs_shap_cur"] = cur_shap[ref_shap.columns].abs().mean()
-    table["status_input"] = table["psi_input"].map(psi_status)
-    table["status_shap"] = table["psi_shap"].map(psi_status)
+    table["status_input"] = table["psi_input"].map(lambda v: psi_status(v, thr_in))
+    table["status_shap"] = table["psi_shap"].map(lambda v: psi_status(v, thr_sh))
     return {
         "n": len(cur_inputs),
         "table": table.sort_values("mean_abs_shap_ref", ascending=False),
@@ -140,4 +198,7 @@ def drift_summary(
         "status_input": input_status,
         "status_shap": shap_status,
         "status": worst(input_status, shap_status),
+        "alert_threshold_input": thr_in,
+        "alert_threshold_shap": thr_sh,
+        "noise_floor": floor,
     }

@@ -28,11 +28,16 @@ from matplotlib.colors import BoundaryNorm, ListedColormap  # noqa: E402
 
 from credit_xai.data import CATEGORICAL  # noqa: E402
 from credit_xai.drift import (  # noqa: E402
+    NOISE_BOOTSTRAPS,
+    NOISE_QUANTILE,
     PSI_DRIFT,
     PSI_STABLE,
     SHAP_MIN_WIDTH,
     SPEARMAN_ALERT,
+    STATUS_ORDER,
     drift_summary,
+    noise_floor,
+    psi_status,
 )
 from monitoring.common import (  # noqa: E402
     LOG_DIR,
@@ -51,12 +56,15 @@ TEXT_DARK, TEXT_LIGHT = "#1f1f1f", "#ffffff"
 
 def analyse(ref: Reference, log_dir: Path = LOG_DIR, scenarios: list[str] | None = None) -> dict[str, dict]:
     results = {}
+    floors: dict[int, dict] = {}  # plancher de bruit par taille de lot (bootstrap, calculé une fois par taille)
     for scenario in scenarios or list(SCENARIOS):
         path = Path(log_dir) / f"{scenario}.jsonl"
         if not path.exists():
             continue
         inputs, shap_df, meta = read_log(path)
-        res = drift_summary(ref.inputs, inputs, ref.shap, shap_df, CATEGORICAL)
+        if len(inputs) not in floors:
+            floors[len(inputs)] = noise_floor(ref.inputs, ref.shap, len(inputs), CATEGORICAL)
+        res = drift_summary(ref.inputs, inputs, ref.shap, shap_df, CATEGORICAL, floor=floors[len(inputs)])
         res["model_versions_in_log"] = sorted(meta["model_version"].astype(str).unique())
         res["mean_probability"] = float(meta["probability"].mean())
         res["refusal_rate"] = float((meta["decision"] == "refus").mean())
@@ -67,16 +75,19 @@ def analyse(ref: Reference, log_dir: Path = LOG_DIR, scenarios: list[str] | None
 def plot_heatmap(results: dict[str, dict], ref: Reference, path: Path) -> None:
     order = ref.shap.abs().mean().sort_values(ascending=False).index
     cmap = ListedColormap(PSI_COLORS)
-    norm = BoundaryNorm([0, PSI_STABLE, PSI_DRIFT, 1e9], cmap.N)
+    norm = BoundaryNorm([0, 1, 2, 3], cmap.N)  # couleur = statut (seuils propres aux entrées / aux SHAP)
     fig, axes = plt.subplots(1, len(results), figsize=(3.2 * len(results) + 1.6, 7.2), sharey=True)
     axes = np.atleast_1d(axes)
     for ax, (scenario, res) in zip(axes, results.items(), strict=True):
         t = res["table"].loc[order, ["psi_input", "psi_shap"]]
-        ax.imshow(t.to_numpy(), cmap=cmap, norm=norm, aspect="auto")
+        thr = (res["alert_threshold_input"], res["alert_threshold_shap"])
+        status = np.array([[STATUS_ORDER[psi_status(v, thr[j])] for j, v in enumerate(row)] for row in t.to_numpy()])
+        ax.imshow(status + 0.5, cmap=cmap, norm=norm, aspect="auto")
         for (i, j), v in np.ndenumerate(t.to_numpy()):
             ax.text(j, i, f"{v:.2f}" if v < 10 else f"{v:.0f}", ha="center", va="center", fontsize=8,
-                    color=TEXT_LIGHT if v > PSI_DRIFT else TEXT_DARK)
-        ax.set_xticks([0, 1], ["Entrées", "SHAP"])
+                    color=TEXT_LIGHT if status[i, j] == 2 else TEXT_DARK)
+        f = res["noise_floor"]
+        ax.set_xticks([0, 1], [f"Entrées\nalerte > {thr[0]:.2f}", f"SHAP\nalerte > {thr[1]:.2f}"], fontsize=8)
         ax.xaxis.tick_top()
         ax.set_yticks(range(len(order)), order)
         ax.set_xticks(np.arange(-0.5, 2, 1), minor=True)
@@ -85,13 +96,17 @@ def plot_heatmap(results: dict[str, dict], ref: Reference, path: Path) -> None:
         ax.tick_params(which="both", length=0)
         for side in ax.spines.values():
             side.set_visible(False)
-        ax.set_title(f"{scenario}\nstatut : {res['status']} · Spearman {res['spearman_importance']:.2f}",
-                     fontsize=9, pad=24)
+        ax.set_title(f"{scenario} (n = {res['n']})\nstatut : {res['status']} · Spearman "
+                     f"{res['spearman_importance']:.2f}\nplancher p95 : entrées {f['input_p95']:.2f}, "
+                     f"SHAP {f['shap_p95']:.2f}", fontsize=9, pad=34)
     handles = [plt.Rectangle((0, 0), 1, 1, color=c) for c in PSI_COLORS]
-    labels = [f"stable (< {PSI_STABLE:g})", f"modéré ({PSI_STABLE:g}–{PSI_DRIFT:g})", f"dérive (> {PSI_DRIFT:g})"]
+    labels = [f"stable (< {PSI_STABLE:g})", "modéré (jusqu'au seuil d'alerte)",
+              f"dérive (> max({PSI_DRIFT:g} ; p95 du bruit bootstrap))"]
     fig.legend(handles, labels, loc="lower center", ncol=3, frameon=False, fontsize=9)
     fig.suptitle(f"PSI par variable vs référence ({ref.model_name} v{ref.model_version}) — variables triées par "
-                 f"importance SHAP ; PSI SHAP à largeur de classe ≥ {SHAP_MIN_WIDTH:g} log-odds", fontsize=10)
+                 "importance SHAP\n"
+                 f"PSI SHAP à largeur de classe ≥ {SHAP_MIN_WIDTH:g} log-odds ; plancher = p95 "
+                 f"du PSI max sur {NOISE_BOOTSTRAPS} lots tirés de la référence", fontsize=9)
     fig.tight_layout(rect=(0, 0.05, 1, 0.95))
     fig.savefig(path, dpi=130)
     plt.close(fig)
@@ -127,7 +142,9 @@ def write_outputs(results: dict[str, dict], ref: Reference, out_dir: Path) -> di
         "model": {"name": ref.model_name, "version": ref.model_version, "run_id": ref.run_id},
         "reference": {"source": "train du run champion", "n": len(ref.inputs)},
         "thresholds": {"psi_stable": PSI_STABLE, "psi_drift": PSI_DRIFT, "shap_min_width_log_odds": SHAP_MIN_WIDTH,
-                       "spearman_alert": SPEARMAN_ALERT},
+                       "spearman_alert": SPEARMAN_ALERT, "noise_bootstraps": NOISE_BOOTSTRAPS,
+                       "noise_quantile": NOISE_QUANTILE,
+                       "alert_rule": "dérive si PSI > max(psi_drift, p95 du PSI max bootstrap)"},
         "scenarios": {},
     }
     for scenario, res in results.items():
@@ -155,12 +172,17 @@ def log_to_mlflow(results: dict[str, dict], ref: Reference, out_dir: Path) -> st
         })
         mlflow.log_params({"psi_bins": 10, "psi_stable": PSI_STABLE, "psi_drift": PSI_DRIFT,
                            "shap_min_width": SHAP_MIN_WIDTH, "spearman_alert": SPEARMAN_ALERT,
-                           "scenarios": ",".join(results)})
+                           "noise_bootstraps": NOISE_BOOTSTRAPS, "noise_quantile": NOISE_QUANTILE,
+                           "alert_rule": "PSI > max(psi_drift, p95 bootstrap)", "scenarios": ",".join(results)})
         metrics = {}
         for s, r in results.items():
             metrics |= {f"{s}_max_psi_input": r["max_psi_input"], f"{s}_max_psi_shap": r["max_psi_shap"],
                         f"{s}_max_psi_shap_raw": r["max_psi_shap_raw"], f"{s}_spearman": r["spearman_importance"],
-                        f"{s}_n": r["n"], f"{s}_refusal_rate": r["refusal_rate"]}
+                        f"{s}_n": r["n"], f"{s}_refusal_rate": r["refusal_rate"],
+                        f"{s}_noise_floor_input_p95": r["noise_floor"]["input_p95"],
+                        f"{s}_noise_floor_shap_p95": r["noise_floor"]["shap_p95"],
+                        f"{s}_alert_threshold_input": r["alert_threshold_input"],
+                        f"{s}_alert_threshold_shap": r["alert_threshold_shap"]}
             for feat, row in r["table"].iterrows():
                 metrics[f"{s}_psi_input_{feat}"] = row["psi_input"]
                 metrics[f"{s}_psi_shap_{feat}"] = row["psi_shap"]
@@ -205,6 +227,9 @@ if __name__ == "__main__":
                      "PSI SHAP max": f"{r['max_psi_shap']:.3f} ({r['max_psi_shap_feature']})",
                      "PSI SHAP brut max": f"{r['max_psi_shap_raw']:.3f}",
                      "Spearman": f"{r['spearman_importance']:.3f}",
+                     "plancher p95 entrées/SHAP":
+                         f"{r['noise_floor']['input_p95']:.3f}/{r['noise_floor']['shap_p95']:.3f}",
+                     "seuil d'alerte": f"{r['alert_threshold_input']:.2f}/{r['alert_threshold_shap']:.2f}",
                      "statut entrées/SHAP/global": f"{r['status_input']}/{r['status_shap']}/{r['status']}",
                      "taux de refus": f"{r['refusal_rate']:.0%}"})
         _ = t

@@ -14,6 +14,7 @@ from credit_xai.drift import (
     PSI_STABLE,
     SHAP_MIN_WIDTH,
     drift_summary,
+    noise_floor,
     psi_categorical,
     psi_numeric,
     psi_status,
@@ -53,6 +54,44 @@ def test_min_width_merges_close_edges():
 
 def test_psi_status_thresholds():
     assert [psi_status(v) for v in (0.05, 0.1, 0.25, 0.26)] == ["stable", "modéré", "modéré", "dérive"]
+    # seuil d'alerte relevé par le plancher de bruit
+    assert psi_status(0.26, drift_threshold=0.3) == "modéré"
+    assert psi_status(0.31, drift_threshold=0.3) == "dérive"
+
+
+# --------------------------------------------------------------------------- plancher de bruit (bootstrap)
+@pytest.fixture(scope="module")
+def toy_reference():
+    rng = np.random.default_rng(3)
+    inputs = pd.DataFrame({"x": rng.normal(size=1000), "c": rng.choice(list("abc"), 1000)})
+    shap = pd.DataFrame({"x": rng.normal(scale=0.5, size=1000), "c": rng.normal(scale=0.2, size=1000)})
+    return inputs, shap
+
+
+def test_noise_floor_is_deterministic_and_follows_the_rule(toy_reference):
+    inputs, shap = toy_reference
+    f1 = noise_floor(inputs, shap, 200, ["c"], n_boot=500)
+    f2 = noise_floor(inputs, shap, 200, ["c"], n_boot=500)
+    assert f1 == f2
+    assert f1["n_boot"] >= 500 and f1["n"] == 200
+    assert 0 < f1["input_median"] <= f1["input_p95"] and 0 < f1["shap_median"] <= f1["shap_p95"]
+    assert f1["input_threshold"] == max(PSI_DRIFT, f1["input_p95"])
+    assert f1["shap_threshold"] == max(PSI_DRIFT, f1["shap_p95"])
+
+
+def test_noise_floor_grows_for_small_batches(toy_reference):
+    inputs, shap = toy_reference
+    small, large = (noise_floor(inputs, shap, n, ["c"], n_boot=500) for n in (30, 500))
+    assert small["input_p95"] > large["input_p95"]
+    assert small["input_threshold"] > PSI_DRIFT  # petit lot : le bruit seul dépasse 0,25 → seuil relevé
+
+
+def test_floor_raises_alert_threshold_in_summary(toy_reference):
+    inputs, shap = toy_reference
+    floor = noise_floor(inputs, shap, 30, ["c"], n_boot=500)
+    r = drift_summary(inputs, inputs.iloc[:30], shap, shap.iloc[:30], ["c"], floor=floor)
+    assert r["alert_threshold_input"] == floor["input_threshold"] > PSI_DRIFT
+    assert r["noise_floor"] == floor
 
 
 # --------------------------------------------------------------------------- scénarios (modèle entraîné)
@@ -60,12 +99,21 @@ def test_psi_status_thresholds():
 def scenario_results(trained):
     pipe, expl, s = trained["pipeline"], trained["explainer"], trained["split"]
     ref_shap, _ = shap_values(pipe, expl, s.X_train)
+    floor = noise_floor(s.X_train, ref_shap, len(s.X_test), CATEGORICAL)
     out = {}
     for name in SCENARIOS:
         batch = make_batch(name, s.X_test)
         cur_shap, _ = shap_values(pipe, expl, batch)
-        out[name] = drift_summary(s.X_train, batch, ref_shap, cur_shap, CATEGORICAL)
+        out[name] = drift_summary(s.X_train, batch, ref_shap, cur_shap, CATEGORICAL, floor=floor)
     return out
+
+
+def test_noise_floor_for_scenario_batches(scenario_results):
+    f = scenario_results["normal"]["noise_floor"]
+    assert f["n"] == 200 and f["n_boot"] >= 500
+    # lots de 200 : le bruit d'échantillonnage reste sous 0,25 → la règle conserve le seuil 0,25
+    assert f["input_p95"] < PSI_DRIFT and f["shap_p95"] < PSI_DRIFT
+    assert scenario_results["normal"]["alert_threshold_input"] == PSI_DRIFT
 
 
 def test_normal_batch_has_no_alert(scenario_results):
@@ -123,6 +171,9 @@ def test_simulate_report_and_mlflow_run(trained, tmp_path):
     assert run.data.tags["run_type"] == "monitoring"
     assert run.data.tags["monitored_run_id"] == summary["model"]["run_id"]
     assert "drift_important_max_psi_shap" in run.data.metrics
+    for key in ("noise_floor_input_p95", "noise_floor_shap_p95", "alert_threshold_input", "alert_threshold_shap"):
+        assert f"normal_{key}" in run.data.metrics
+    assert saved["scenarios"]["normal"]["noise_floor"]["n"] == 20
 
 
 def test_evidently_report_inputs_and_shap(trained, tmp_path):

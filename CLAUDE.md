@@ -206,8 +206,15 @@ notebooks/, report/         # EDA/SHAP, rapport + captures
 
   Observation : décaler seulement `duration` fait aussi dériver les SHAP de `savings_status` (0,45),
   `installment_commitment` (0,33) et `checking_status` (0,30) — entrées inchangées — via les interactions des
-  arbres. Bruit d'échantillonnage (bootstrap n = 200 du train) : PSI entrée max 0,04–0,17, PSI SHAP max 0,06–0,13
-  → les seuils fixes sont limites pour des lots de 200 ; le lot `normal` réel reste < 0,1.
+  arbres.
+- **Plancher de bruit (bootstrap)** : `drift.noise_floor` tire 500 lots de la taille du lot courant (avec remise)
+  dans la référence, calcule le PSI max (entrées ; SHAP à largeur δ) et prend le p95. **Alerte seulement si
+  PSI > max(0,25 ; p95)**, séparément pour entrées et SHAP. Calculé une fois par taille de lot dans
+  `psi_report.analyse` ; logué dans MLflow (`<scénario>_noise_floor_input_p95`, `..._shap_p95`,
+  `..._alert_threshold_input/shap`, params `noise_bootstraps`, `alert_rule`), dans `summary.json` et affiché
+  dans la heatmap (couleur = statut au seuil propre à chaque colonne, plancher dans le titre).
+  Pour n = 200 (v4) : p95 entrées 0,185, p95 SHAP 0,103 → seuils inchangés à 0,25, statuts des 3 scénarios
+  inchangés. Pour de petits lots (n ≈ 30) le seuil monte au-dessus de 0,25 (testé).
 
 ### Bonus XAI + GenAI
 - `/explain/text` : **Ollama local** (`credit_xai/narrator.py`) ; `OLLAMA_MODEL` s'il est installé, sinon un

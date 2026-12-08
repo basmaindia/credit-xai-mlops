@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-08T01:49:37.875090+00:00",
+  "generated_at": "2026-12-08T02:04:55.507994+00:00",
   "model": {
     "name": "credit-risk",
     "version": "4",
@@ -13,7 +13,10 @@
     "psi_stable": 0.1,
     "psi_drift": 0.25,
     "shap_min_width_log_odds": 0.1,
-    "spearman_alert": 0.8
+    "spearman_alert": 0.8,
+    "noise_bootstraps": 500,
+    "noise_quantile": 0.95,
+    "alert_rule": "dérive si PSI > max(psi_drift, p95 du PSI max bootstrap)"
   },
   "scenarios": {
     "normal": {
@@ -27,6 +30,19 @@
       "status_input": "stable",
       "status_shap": "stable",
       "status": "stable",
+      "alert_threshold_input": 0.25,
+      "alert_threshold_shap": 0.25,
+      "noise_floor": {
+        "n": 200,
+        "n_boot": 500,
+        "quantile": 0.95,
+        "input_p95": 0.18514301669198766,
+        "shap_p95": 0.10275981359042545,
+        "input_median": 0.08780405504950985,
+        "shap_median": 0.06197129661450722,
+        "input_threshold": 0.25,
+        "shap_threshold": 0.25
+      },
       "model_versions_in_log": [
         "4"
       ],
@@ -45,6 +61,19 @@
       "status_input": "dérive",
       "status_shap": "dérive",
       "status": "dérive",
+      "alert_threshold_input": 0.25,
+      "alert_threshold_shap": 0.25,
+      "noise_floor": {
+        "n": 200,
+        "n_boot": 500,
+        "quantile": 0.95,
+        "input_p95": 0.18514301669198766,
+        "shap_p95": 0.10275981359042545,
+        "input_median": 0.08780405504950985,
+        "shap_median": 0.06197129661450722,
+        "input_threshold": 0.25,
+        "shap_threshold": 0.25
+      },
       "model_versions_in_log": [
         "4"
       ],
@@ -63,6 +92,19 @@
       "status_input": "dérive",
       "status_shap": "stable",
       "status": "dérive",
+      "alert_threshold_input": 0.25,
+      "alert_threshold_shap": 0.25,
+      "noise_floor": {
+        "n": 200,
+        "n_boot": 500,
+        "quantile": 0.95,
+        "input_p95": 0.18514301669198766,
+        "shap_p95": 0.10275981359042545,
+        "input_median": 0.08780405504950985,
+        "shap_median": 0.06197129661450722,
+        "input_threshold": 0.25,
+        "shap_threshold": 0.25
+      },
       "model_versions_in_log": [
         "4"
       ],
