@@ -59,10 +59,8 @@ jobs:
           import xml.etree.ElementTree as ET
           for case in ET.parse("pytest.xml").iter("testcase"):
               for bad in [*case.findall("failure"), *case.findall("error")]:
-                  text = (bad.get("message", "") + "
-" + (bad.text or ""))[-3000:]
-                  text = text.replace("%", "%25").replace("", "").replace("
-", "%0A")
+                  text = (bad.get("message", "") + "\n" + (bad.text or ""))[-3000:]
+                  text = text.replace("%", "%25").replace("\r", "").replace("\n", "%0A")
                   print(f"::error title={case.get('classname')}.{case.get('name')}::{text}")
           PY
 
