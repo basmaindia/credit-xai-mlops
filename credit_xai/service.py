@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import threading
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import mlflow
 import numpy as np
@@ -31,6 +33,15 @@ def resolve_version(client: mlflow.MlflowClient, model_uri: str):
     return None
 
 
+def load_registry_info(path: str | Path) -> SimpleNamespace:
+    """Infos du registre figées à l'export (scripts/export_model.py) : version, run_id, tags.
+
+    Permet de servir un modèle exporté (image Docker) sans base MLflow, avec les mêmes contrôles qu'avec le registre.
+    """
+    info = json.loads(Path(path).read_text(encoding="utf-8"))
+    return SimpleNamespace(version=info["version"], run_id=info["run_id"], tags=info.get("tags", {}))
+
+
 class PredictionLogger:
     """Journal JSONL des prédictions (une ligne par prédiction), lu par monitoring/."""
 
@@ -46,13 +57,22 @@ class PredictionLogger:
 
 
 class CreditRiskService:
-    def __init__(self, model_uri: str, tracking_uri: str) -> None:
-        mlflow.set_tracking_uri(tracking_uri)
+    """`model_uri` : `models:/credit-risk@champion` (registre MLflow) ou dossier d'un modèle exporté ; dans ce cas
+    `registry_info` (ou la variable MODEL_REGISTRY_INFO) pointe vers le registry_info.json écrit à l'export."""
+
+    def __init__(self, model_uri: str, tracking_uri: str, registry_info: str | None = None) -> None:
         self.model_uri = model_uri
+        from_registry = model_uri.startswith("models:/")
+        if from_registry:
+            mlflow.set_tracking_uri(tracking_uri)
         self.model = mlflow.pyfunc.load_model(model_uri)
         self.inner = self.model.unwrap_python_model()
         self.threshold = float(self.inner.threshold)
-        mv = resolve_version(mlflow.MlflowClient(), model_uri)
+        info_path = registry_info or os.getenv("MODEL_REGISTRY_INFO")
+        if from_registry:
+            mv = resolve_version(mlflow.MlflowClient(), model_uri)
+        else:
+            mv = load_registry_info(info_path) if info_path else None
         self.model_version = str(mv.version) if mv is not None else "inconnue"
         self.run_id = self.model.metadata.run_id or (mv.run_id if mv is not None else "inconnu")
         self.checks = self._verify(mv)

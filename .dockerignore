@@ -1,0 +1,10 @@
+# Contexte minimal : l'image n'a besoin que du code d'entraînement/API et des requirements
+*
+!requirements.txt
+!requirements-api.txt
+!train.py
+!app.py
+!credit_xai/
+!scripts/export_model.py
+**/__pycache__
+**/*.pyc

@@ -3,16 +3,22 @@ from __future__ import annotations
 
 from typing import Any
 
-import matplotlib
+import numpy as np
+import pandas as pd
+import shap
+from sklearn.pipeline import Pipeline
 
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt  # noqa: E402
-import numpy as np  # noqa: E402
-import pandas as pd  # noqa: E402
-import shap  # noqa: E402
-from sklearn.pipeline import Pipeline  # noqa: E402
+from credit_xai.config import TOP_K
 
-from credit_xai.config import TOP_K  # noqa: E402
+
+def _pyplot():
+    """matplotlib importé à la demande : l'API (image Docker) n'en a pas besoin, seuls train/rapports tracent."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    return plt
 
 
 def make_explainer(pipeline: Pipeline) -> shap.TreeExplainer:
@@ -65,6 +71,7 @@ def global_importance(shap_df: pd.DataFrame) -> pd.Series:
 
 
 def plot_summary(shap_df: pd.DataFrame, X_enc: pd.DataFrame, path: str, kind: str = "dot") -> None:
+    plt = _pyplot()
     plt.figure()
     shap.summary_plot(shap_df.to_numpy(), X_enc, plot_type=kind, show=False, max_display=20)
     plt.tight_layout()
@@ -73,6 +80,7 @@ def plot_summary(shap_df: pd.DataFrame, X_enc: pd.DataFrame, path: str, kind: st
 
 
 def plot_waterfall(shap_row: pd.Series, base: float, input_row: pd.Series, path: str) -> None:
+    plt = _pyplot()
     expl = shap.Explanation(
         values=shap_row.to_numpy(),
         base_values=base,

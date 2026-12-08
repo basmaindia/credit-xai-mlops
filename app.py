@@ -1,8 +1,9 @@
 """API FastAPI : prédiction du risque de défaut + explications SHAP (+ reformulation LLM en bonus).
 
 Lancement : uvicorn app:app --port 8000   (documentation interactive : http://localhost:8000/docs)
-Variables d'environnement : MODEL_URI (défaut models:/credit-risk@champion), MLFLOW_TRACKING_URI,
-PREDICTION_LOG (défaut logs/predictions.jsonl), LLM_ENABLED, LLM_TIMEOUT_S (défaut 8), OLLAMA_URL, OLLAMA_MODEL.
+Variables d'environnement : MODEL_URI (défaut models:/credit-risk@champion, ou dossier exporté + MODEL_REGISTRY_INFO),
+MLFLOW_TRACKING_URI, PREDICTION_LOG (défaut logs/predictions.jsonl), LLM_ENABLED, LLM_TIMEOUT_S (défaut 8),
+OLLAMA_URL, OLLAMA_MODEL.
 """
 from __future__ import annotations
 

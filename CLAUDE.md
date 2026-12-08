@@ -237,5 +237,20 @@ notebooks/, report/         # EDA/SHAP, rapport + captures
   1 texte fidèle (`llm`), 1 texte qui oublie le montant (`fallback_fidelity`) → taux de fidélité 0,5.
 
 ### CI / Docker
-- CI : install → `train.py` → ruff → pytest (dont validation des explications) → `docker build`.
-- Image : `MODEL_URI` (défaut `models:/credit-risk@champion`), `mlflow.db` + artefacts montés en volume.
+- `.github/workflows/ci.yml`, job **test** (Python 3.11, cache pip, cache `data/`, `LLM_ENABLED=0`) : ruff →
+  `train.py` → pytest → `scripts/validate_explanations.py` (contrôles de démarrage, additivité test 1e-4, SHAP
+  embarqués = TreeExplainer recréé, top-3 trié/cohérent/stable, statuts attendus des 3 scénarios avec plancher ;
+  sortie ≠ 0 si échec, tableau dans `$GITHUB_STEP_SUMMARY`) → simulate + evidently_report + psi_report → artefacts.
+  Job **docker** (needs test) : buildx (cache gha), conteneur sans volume, `/health`, `/predict`, `/explain/text`,
+  422 sur attribut sensible, taille d'image dans le résumé.
+- **Dockerfile multi-étapes** : étape `build` (requirements sans evidently) → `train.py` → `scripts/export_model.py`
+  (télécharge `models:/credit-risk/<version>` dans `model_store/model` + `registry_info.json` : version, run_id,
+  tags). Étape `api` : `requirements-api.txt` (**mlflow-skinny**, **xgboost-cpu**, mêmes versions ; ni matplotlib,
+  ni SQLAlchemy, ni evidently), `app.py` + `credit_xai/` + modèle exporté (~1,2 Mo), utilisateur non-root,
+  HEALTHCHECK, `LLM_ENABLED=0`, `NUMBA_CACHE_DIR=/tmp/numba`. **L'image démarre sans mlflow.db**.
+- Service sans registre : `MODEL_URI` = dossier exporté + `MODEL_REGISTRY_INFO` → mêmes 6 contrôles qu'avec le
+  registre (testé : aucune base créée). matplotlib importé à la demande dans `explain.py`.
+- venv API seule (requirements-api) testé localement sous Windows : 634 Mo, 6 contrôles OK ; MLflow avertit
+  (sans effet) que pyarrow/matplotlib/skops du modèle manquent.
+- README : démarrage en 3 commandes avec/sans Docker, diagramme mermaid, exemples JSON, captures `docs/`
+  (Swagger par Edge headless, SHAP summary tiré des artefacts MLflow, heatmap PSI).

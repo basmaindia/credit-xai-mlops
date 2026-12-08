@@ -1,0 +1,15 @@
+# Image Docker de l'API uniquement : chargement du pyfunc exporté + SHAP + FastAPI.
+# Pas d'entraînement, de graphiques, de base MLflow ni d'Evidently → mlflow-skinny et xgboost-cpu (sans CUDA).
+# Mêmes versions que requirements.txt (le modèle est picklé : xgboost / scikit-learn doivent être identiques).
+mlflow-skinny==3.18.0
+shap==0.51.0
+xgboost-cpu==3.2.0
+scikit-learn==1.9.1
+scipy==1.17.1
+numpy==2.4.6
+pandas==3.1.2
+cloudpickle==3.1.3
+fastapi==0.165.2
+uvicorn==0.56.0
+httpx==0.29.0
+pydantic==2.14.4
