@@ -182,13 +182,49 @@ MLflow d'un \textbf{modèle pyfunc unique qui contient le modèle et son explain
 compare ces journaux à la distribution de référence consignée à l'entraînement. Une interface Streamlit et un
 narrateur LLM local consomment l'API ; la CI GitHub Actions rejoue l'ensemble à chaque commit.
 
+\subsection{Choix technologiques}
+\newcommand{\tl}[1]{\raisebox{-0.1cm}{\includegraphics[height=0.45cm]{figures/logos/#1.png}}\,}
+\newcommand{\role}[1]{\multicolumn{2}{@{}l@{}}{\textsc{#1}}\\[-1pt]}
+\begin{table}[H]
+\centering\footnotesize
+\renewcommand{\arraystretch}{1.02}
+\begin{tabular}{@{}p{0.49\linewidth}@{\hspace{0.02\linewidth}}p{0.49\linewidth}@{}}
+\toprule
+\role{Modèle et XAI}
+\tl{python}\textbf{Python 3.11} : même code en local, en CI et dans l'image. &
+\tl{scikitlearn}\textbf{scikit-learn} : pipeline encodeur + modèle, CV stratifiée. \\
+\textbf{XGBoost} : référence tabulaire, SHAP exact par arbre. &
+\textbf{SHAP} : \texttt{TreeExplainer} exact et additif (local, global). \\
+\midrule
+\role{MLOps}
+\tl{mlflow}\textbf{MLflow} : runs, registre (\texttt{champion}), pyfunc + explainer. &
+\textbf{Evidently} : rapport HTML de dérive, entrées et SHAP. \\
+\midrule
+\role{Service}
+\tl{fastapi}\tl{pydantic}\textbf{FastAPI + Pydantic} : entrées typées et validées (422). &
+\tl{streamlit}\textbf{Streamlit} : démo sans logique de modèle. \\
+\midrule
+\role{IA générative}
+\tl{ollama}\textbf{Ollama + Llama 3.2} : LLM local, aucune donnée ne sort. & \\
+\midrule
+\role{Qualité et déploiement}
+\tl{pytest}\textbf{pytest} : 102 tests (additivité SHAP, PSI, API, UI). &
+\tl{ruff}\textbf{Ruff} : lint rapide, bloquant en CI. \\
+\tl{githubactions}\textbf{GitHub Actions} : entraînement, tests, explications, image. &
+\tl{docker}\textbf{Docker} : image API multi-étapes, non-root. \\
+\bottomrule
+\end{tabular}
+\caption{Outils retenus, par rôle (logos Simple Icons, CC0 ; sans logo officiel : nom seul).}
+\label{tab:tech}
+\end{table}
+
 \subsection{Plan}
 Les sections~2 et~3 traitent du modèle et de ses explications, la section~4 de l'intégration MLflow, la
 section~5 du service, la section~6 de la surveillance, la section~7 du narrateur LLM, la section~8 de la
 qualité et de la reproductibilité ; la section~9 conclut.
 
-\begin{figure}[H]
-\centering\includegraphics[width=\linewidth]{figures/architecture.png}
+\begin{figure}[!t]
+\centering\includegraphics[width=0.8\linewidth]{figures/architecture.png}
 \caption{Architecture : de l'entraînement au service expliqué et surveillé. En sarcelle, les composants
 propres à l'explicabilité.}
 \label{fig:archi}
@@ -228,7 +264,7 @@ AUC test & 0,791 \\
 Brier test (référence) & 0,165 (0,210) \\
 ECE test & 0,082 \\
 Log-loss test & 0,511 \\
-Rappel / précision (défaut) & 0,85 / 0,443 \\
+Rappel / précision (défaut) & 0,850 / 0,443 \\
 Coût test : 0,167 / 0,5 & 109 / 149 \\
 \bottomrule
 \end{tabular}
@@ -262,7 +298,7 @@ $10^{-4}$). La valeur de base vaut $-0{,}850$ log-odds, soit 30\pct{} : la fréq
 concentrent l'essentiel de l'importance (figure~\ref{fig:global}). Le \textbf{solde du compte courant} domine
 (0,72) : un solde négatif pousse vers le défaut, l'absence de compte courant le réduit fortement. La
 \textbf{durée} (0,53) et le \textbf{montant} (0,44) augmentent le risque quand ils sont élevés. Les
-\textbf{historiques} « critiques » réduisent le risque de façon contre-intuitive : c'est un biais connu du
+\textbf{historiques} «~critiques~» réduisent le risque de façon contre-intuitive : c'est un biais connu du
 German Credit, où ces clients ont déjà été acceptés ailleurs. Enfin, une \textbf{épargne} élevée protège. Le
 nombre de crédits dans la banque (0,03) est la variable la moins utile ; elle servira de témoin en
 section~\ref{sec:monitoring}.
@@ -306,7 +342,7 @@ principales puis le cumul des onze autres.}
 importante ($-0{,}97$), à cause d'autres crédits bancaires en cours et d'une durée de 18 mois. Le modèle
 pondère donc un endettement parallèle plus lourdement qu'un coussin d'épargne. Avec un seuil aussi bas, ce
 type de refus est attendu. Le faux négatif \#22 (4,2\pct) est plus instructif (figure~\ref{fig:local}). Les
-trois facteurs qui le font accepter sont l'absence de compte courant, un historique « critique » et une durée
+trois facteurs qui le font accepter sont l'absence de compte courant, un historique «~critique~» et une durée
 courte. Ce sont précisément les deux régularités du German Credit les plus discutables du point de vue
 causal. SHAP ne corrige pas l'erreur, mais il la rend \emph{auditable} : un analyste voit immédiatement que
 l'accord repose sur des signaux de population et non sur la capacité de remboursement du client.
@@ -314,9 +350,9 @@ l'accord repose sur des signaux de population et non sur la capacité de rembour
 \subsection{Persistance de l'explainer}
 Le sujet suggère \texttt{mlflow.shap.log\_explainer}. Deux blocages en empêchent l'usage ; les
 scripts qui les reproduisent sont dans \texttt{scripts/checks/}. D'une part, avec shap 0.50 et 0.51, un \texttt{TreeExplainer} sauvegardé ne se
-recharge pas (erreur « Unsupported encoder type found: None »), même sans MLflow. D'autre part,
+recharge pas (erreur «~Unsupported encoder type found: None~»), même sans MLflow. D'autre part,
 shap~$\leq$~0.49 ne sait pas lire les modèles XGBoost~3. \textbf{Décision} : un \textbf{modèle pyfunc unique}
-\texttt{credit-risk} (« models-from-code ») embarque le pipeline, le \texttt{TreeExplainer} (cloudpickle) et
+\texttt{credit-risk} («~models-from-code~») embarque le pipeline, le \texttt{TreeExplainer} (cloudpickle) et
 la configuration (seuil, colonnes). Son \texttt{predict} renvoie probabilité, décision, SHAP complets, base et
 top-3 : modèle et explainer sont \textbf{liés par construction} et ne peuvent pas diverger. L'explainer reste
 aussi journalisé par \texttt{log\_explainer} pour la visibilité. Un test \texttt{xfail(strict=True)} documente
@@ -353,6 +389,7 @@ Un modèle qui gagnerait 0,005 d'AUC en raisonnant tout autrement serait donc si
 entre v2 et v3, 1,0 entre v3 et v4 (même AUC CV, 0,7831). La décision est écrite en tag de version
 (\texttt{promotion}) et en tag du run.
 
+\begin{figure}[!t]
 \noindent\begin{minipage}[t]{0.49\linewidth}
 \centering\includegraphics[width=\linewidth,height=12.5cm,keepaspectratio]{figures/screen_mlflow_model.png}
 \end{minipage}\hfill
@@ -363,6 +400,7 @@ entre v2 et v3, 1,0 entre v3 et v4 (même AUC CV, 0,7831). La décision est écr
 tags (seuil, règle, versions, variables exclues, promotion). À droite, le run d'entraînement : métriques SHAP
 (base, additivité, importances) et artefact \texttt{shap/shap\_summary.png}.}
 \label{fig:mlflow}
+\end{figure}
 
 % ------------------------------------------------------------------ 5
 \sect{API et interface de démonstration}
@@ -378,12 +416,12 @@ schéma Pydantic fixe les modalités (\texttt{Literal}), les bornes et \texttt{e
 latence) ; ce journal alimente le monitoring. Latence mesurée sur 300 appels (CPU local) : p50 $\approx$
 105~ms, \textbf{p95 $\approx$ 130~ms}, p99 $\approx$ 170~ms, calcul SHAP compris.
 
-\textbf{Interface.} \texttt{ui/streamlit\_app.py} ne contient \emph{aucune} logique de modèle. Son
-formulaire est généré depuis \texttt{/openapi.json} (listes déroulantes et bornes du schéma), puis elle appelle
+\textbf{Interface.} L'interface Streamlit n'a \emph{aucune} logique de modèle. Son formulaire,
+généré depuis \texttt{/openapi.json}, reprend listes déroulantes et bornes du schéma ; elle appelle
 \texttt{/explain/text}. Elle affiche probabilité, seuil, décision, top-3 en barres (rouge : augmente le
 risque ; vert : le diminue) et le texte du narrateur avec sa source. Pour un exemple soumis tel quel, elle
 ajoute l'\textbf{issue réelle} et un badge VP, FP, VN ou FN : vert si la décision est juste, orange pour un
-FP (coût 1), rouge pour un FN (coût 5). Dès qu'un champ est modifié, l'issue devient « inconnue ».
+FP (coût 1), rouge pour un FN (coût 5). Si un champ est modifié, l'issue est inconnue.
 
 \noindent\begin{minipage}[t]{0.49\linewidth}
 \centering\includegraphics[width=\linewidth,height=8.0cm,keepaspectratio]{figures/screen_ui_tp.png}
@@ -445,7 +483,7 @@ Normal & 0,087 (\texttt{purpose}) & 0,081 & 0,086 & 0,998 & 0/36 & stable / stab
 \end{table}
 
 \begin{figure}[H]
-\centering\includegraphics[width=0.94\linewidth]{figures/psi_scenarios.png}
+\centering\includegraphics[width=0.76\linewidth]{figures/psi_scenarios.png}
 \caption{PSI par variable, échelle logarithmique : entrée, SHAP à largeur $\delta$ et SHAP brut (tirets
 sarcelle).}
 \label{fig:psi}
@@ -459,7 +497,7 @@ ces entrées sont inchangées. Les arbres redistribuent les contributions, ce qu
 entrées ne voit pas. Inversement, la dérive forte d'\texttt{existing\_credits} (PSI 0,91) ne modifie pas le
 raisonnement du modèle. Le PSI-SHAP à largeur $\delta$ la classe stable (0,071) ; le PSI brut (0,37) et
 Evidently, qui signale \texttt{shap\_existing\_credits}, auraient déclenché une fausse alerte. Le statut global
-reste « dérive », par les entrées : l'information n'est pas perdue, elle est qualifiée.
+reste «~dérive~», par les entrées : l'information n'est pas perdue, elle est qualifiée.
 
 % ------------------------------------------------------------------ 7
 \sect{XAI et IA générative}
@@ -470,19 +508,19 @@ maximal (\texttt{LLM\_TIMEOUT\_S}) et un \textbf{texte de secours déterministe}
 \textbf{contrôle de fidélité} (\texttt{credit\_xai/fidelity.py}), remplace par ce secours tout texte infidèle
 (\texttt{source = "fallback\_fidelity"}) ; son taux est exposé dans \texttt{/health}.
 
-\textbf{v1 et v2.} La v1 envoyait les codes bruts (« no checking ») : le LLM inversait les facteurs qui
-\emph{diminuent} le risque d'un refus et parlait du « solde » d'un client \emph{sans} compte (\#22). La v2 ajoute
-des libellés métier (\texttt{credit\_xai/phrasing.py} : « pas de compte courant »), des facteurs déjà rédigés
-avec leur sens (« DIMINUE le risque »), un exemple \emph{few-shot}, la température~0 et un contrôle
-\textbf{renforcé} : non-contradiction avec la valeur (« solde » interdit sans compte, négation exigée pour une
-absence). Mais le texte restait libre : celui du \#2, accepté, finissait par « tandis que votre situation
-financière générale n'a pas été évaluée en détail », une affirmation qui n'est dans aucune donnée.
+\textbf{v1 et v2.} La v1 envoyait les codes bruts («~no checking~») : le LLM inversait les facteurs qui
+\emph{diminuent} le risque d'un refus et parlait du «~solde~» d'un client \emph{sans} compte (\#22). La v2 ajoute
+des libellés métier (\texttt{credit\_xai/phrasing.py} : «~pas de compte courant~»), des facteurs déjà rédigés
+avec leur sens («~DIMINUE le risque~»), un exemple \emph{few-shot}, la température~0 et un contrôle
+\textbf{renforcé} : non-contradiction avec la valeur («~solde~» interdit sans compte, négation exigée pour une
+absence). Mais le texte restait libre : celui du \#2, accepté, finissait par «~tandis que votre situation
+financière générale n'a pas été évaluée en détail~», une affirmation qui n'est dans aucune donnée.
 
 \textbf{v3 : génération structurée.} La phrase de décision (probabilité, seuil, décision) est désormais écrite
 par le \emph{code}, à partir d'un gabarit. Le LLM ne rédige qu'\textbf{une phrase par facteur}, renvoyée en JSON
 sous un schéma imposé à Ollama (trois clés \texttt{facteur\_1..3}, aucune autre). Chaque phrase est contrôlée
 isolément : son facteur cité, avec le bon sens, sans contradiction, une seule phrase de 30~mots au plus, un seul
-verbe de sens et rien après « \ldots{} le risque ». Toute clé, phrase ou clause supplémentaire est rejetée.
+verbe de sens et rien après «~\ldots{} le risque~». Toute clé, phrase ou clause supplémentaire est rejetée.
 
 \textbf{Mesure} (\texttt{scripts/eval\_narrator.py}, llama3.2, une génération par dossier). Les 50 premiers
 dossiers du test ont servi à régler prompts et contrôle : ils ne mesurent pas la généralisation. La v3 servie
@@ -499,13 +537,13 @@ pendant la mise au point.
 \midrule
 Fidélité, contrôle d'origine (mention + sens) & 48\pct & 92\pct & 84\pct & 90\pct \\
 Fidélité, contrôle renforcé (+ valeur ; + structure en v3) & 28\pct & 86\pct & 84\pct & \textbf{88\pct} \\
-\quad dont facteur de sens opposé à la décision & 38\pct & 86\pct & 90\pct & 90\pct \\
+Dossiers difficiles (un facteur va contre la décision) & 38\pct & 86\pct & 90\pct & 90\pct \\
 Rejets : oubli / sens / valeur / structure & 11/16/20/-- & 1/4/5/-- & 2/6/2/0 & 4/6/2/0 \\
 Durée médiane d'une génération (CPU) & 23~s & 18~s & 37~s & 39~s \\
 \bottomrule
 \end{tabular}
 \caption{Taux de fidélité du narrateur (llama3.2). Réglage : positions 0 à 49 du test (29 dossiers difficiles) ;
-non vus : 104 dossiers dont 68 difficiles. Un texte peut cumuler plusieurs défauts ; « -- » :
+non vus : 104 dossiers dont 68 difficiles. Un texte peut cumuler plusieurs défauts ; «~--~» :
 contrôle de structure inexistant en v1 et v2.}
 \label{tab:narrator}
 \end{table}
@@ -514,21 +552,19 @@ contrôle de structure inexistant en v1 et v2.}
 88\pct{}, sans aucun rejet de structure : le réglage n'a pas surajusté le prompt. La v3 ne gagne rien en taux sur le réglage (84\pct{} contre 86\pct), mais elle
 change la nature de ce qui est servi : \emph{aucun} texte accepté ne peut plus contenir de commentaire hors
 facteurs, et la décision chiffrée n'est plus jamais reformulée par le LLM. Le \#2 se termine maintenant
-par « Le montant du crédit de 1\,024~DM diminue le risque. » (figure~\ref{fig:ui}).\textbf{Limite
+par «~Le montant du crédit de 1\,024~DM diminue le risque.~» (figure~\ref{fig:ui}).\par\textbf{Limite
 résiduelle.} Les rejets restants ne sont plus des ajouts mais des \emph{sens inversés sur des facteurs
-contre-intuitifs} : pour ce modèle, un historique « critique » (crédits ailleurs) \emph{diminue} le risque, et
-le LLM « corrige » vers le sens commun (\#4, \#11 : « l'histoire critique \ldots{} augmente le risque »). Le
-contrôle les rattrape (repli traçable), mais le texte accepté reste vérifié lexicalement : une tournure
-maladroite (« l'histoire critique de votre historique ») passe. La génération est aussi deux fois plus lente
-(37~s médian, JSON contraint). \textbf{Leçon} : un petit LLM ne doit jamais être servi sans contrôle, et moins
+contre-intuitifs} : pour ce modèle, un historique «~critique~» (crédits ailleurs) \emph{diminue} le risque, et
+le LLM «~corrige~» vers le sens commun (\#4, \#11 : «~l'histoire critique \ldots{} augmente le risque~»). Le
+contrôle les rattrape (repli traçable), mais il reste lexical : une tournure maladroite passe. \textbf{Leçon} : un petit LLM ne doit jamais être servi sans contrôle, et moins
 on lui laisse rédiger, plus ce contrôle est complet.
 
 
 \noindent\begin{minipage}[t]{0.49\linewidth}
-\centering\includegraphics[width=\linewidth,height=6.9cm,keepaspectratio]{figures/screen_ui_fp.png}
+\centering\includegraphics[width=\linewidth,height=6.5cm,keepaspectratio]{figures/screen_ui_fp.png}
 \end{minipage}\hfill
 \begin{minipage}[t]{0.49\linewidth}
-\centering\includegraphics[width=\linewidth,height=6.9cm,keepaspectratio]{figures/screen_ui_fn.png}
+\centering\includegraphics[width=\linewidth,height=6.5cm,keepaspectratio]{figures/screen_ui_fn.png}
 \end{minipage}
 \captionof{figure}{Dossiers \#0 (faux positif, badge orange) et \#22 (faux négatif, badge rouge) : textes du
 LLM acceptés par le contrôle de fidélité (\texttt{source = llm}).}
@@ -536,22 +572,16 @@ LLM acceptés par le contrôle de fidélité (\texttt{source = llm}).}
 
 % ------------------------------------------------------------------ 8
 \sect{Qualité, reproductibilité et déploiement}
-\textbf{Tests et CI.} 102 tests pytest répartis en 7 modules (101 réussis, 1 \texttt{xfail} attendu). Ils
-couvrent :
-\begin{itemize}\setlength{\itemsep}{0pt}
-\item l'additivité SHAP et l'égalité des SHAP embarqués avec un \texttt{TreeExplainer} recréé ;
-\item un top-3 trié et stable ;
-\item un PSI proche de 0 sans dérive et supérieur à 0,25 avec dérive, ainsi que le plancher de bruit ;
-\item la gouvernance de promotion, le schéma de l'API (dont la 422) et le contrôle de fidélité ;
-\item la portabilité de l'export ;
-\item un parcours Streamlit de bout en bout contre une vraie API.
-\end{itemize}
+\textbf{Tests et CI.} 102 tests pytest répartis en 7 modules (101 réussis, 1 \texttt{xfail} attendu). Ils couvrent
+l'additivité SHAP et l'égalité des SHAP embarqués avec un \texttt{TreeExplainer} recréé, un top-3 trié et
+stable, un PSI proche de 0 sans dérive et supérieur à 0,25 avec dérive (et le plancher de bruit), la
+gouvernance, le schéma de l'API (dont la 422), le contrôle de fidélité, la portabilité de l'export et un
+parcours Streamlit de bout en bout contre une vraie API.
 Le workflow GitHub Actions enchaîne ruff, \texttt{train.py}, les invariants d'entraînement (AUC CV
 $\geq$~0,75, additivité, promotion tracée), pytest, \texttt{validate\_explanations.py} (sortie non nulle en
 cas d'échec, tableau dans le résumé du job) et le monitoring complet, dont les rapports sont publiés en
 artefacts. Un second job construit l'image Docker et teste le conteneur : \texttt{/health},
-\texttt{/predict}, \texttt{/explain/text} et la 422. Durées du dernier run : 2~min~48~s et 31~s. La CI
-n'utilise que le texte de secours, le LLM étant simulé.
+\texttt{/predict}, \texttt{/explain/text} et la 422.
 
 \textbf{Portabilité Windows / Linux.} Deux constats en CI. D'abord, \textbf{à données, graine et versions
 identiques, XGBoost n'entraîne pas le même modèle sous Windows et sous Linux}. L'AUC est proche, mais les
@@ -561,15 +591,13 @@ importances SHAP sont réordonnées et une vraie dérive SHAP apparaît sur \tex
 pipeline peut donc produire des explications différentes selon la machine : c'est un argument pour
 \textbf{versionner l'artefact servi plutôt que le reconstruire}. Le champion v4 est donc figé dans
 \texttt{models/champion/} (environ 1,3~Mo : pyfunc, \texttt{registry\_info.json}, références de monitoring),
-et les tests, la validation et la démo l'utilisent. Ensuite, MLflow 3.18 écrit dans \texttt{MLmodel} le chemin
-\emph{absolu} Windows du code du modèle, introuvable sous Linux. L'export ne garde que le nom du fichier, ce
-que vérifie un test dédié.
+et les tests, la validation et la démo l'utilisent. Enfin, l'export corrige le chemin \emph{absolu} Windows que MLflow 3.18
+écrit dans \texttt{MLmodel} (introuvable sous Linux), ce que vérifie un test.
 
 \textbf{Déploiement.} Le \texttt{Dockerfile} est multi-étapes : l'étape \emph{build} entraîne puis exporte
 le modèle ; l'étape \emph{api} n'embarque que \texttt{mlflow-skinny}, \texttt{xgboost-cpu}, le code et le
 modèle exporté (environ 1,2~Mo). L'image tourne sous un utilisateur non-root, avec \texttt{HEALTHCHECK}, et
-démarre \textbf{sans base MLflow}, avec les mêmes 6 contrôles. Le README décrit un démarrage en 3 commandes,
-avec ou sans Docker.
+démarre \textbf{sans base MLflow}, avec les mêmes 6 contrôles.
 
 % ------------------------------------------------------------------ 9
 \sect{Conclusion}
@@ -578,37 +606,29 @@ Le champion v4 atteint une AUC CV de 0,783 et une AUC test de 0,791. Il est bien
 0,210, ECE 0,082). Au seuil de coût 0,167, il rattrape 85\pct{} des défauts et réduit le coût de 27\pct{}
 par rapport au seuil 0,5. L'additivité SHAP est vérifiée à $5\cdot10^{-6}$ près. L'API répond en 130~ms au
 p95 avec les 18 SHAP. Le PSI-SHAP détecte la dérive importante (4,00) et classe stable la dérive sans effet
-sur les explications (0,071 contre 0,368 en brut). Le narrateur LLM, à génération structurée, est fidèle dans 88\pct des
+sur les explications (0,071 contre 0,368 en brut). Le narrateur LLM, à génération structurée, est fidèle dans 88\pct{} des
 cas sur 104 dossiers non vus (contrôle renforcé ; 28\pct{} pour la première version), sans ajout possible.
 
 \subsection{Apports}
-L'explication est traitée comme un artefact MLOps à part entière. Elle est \textbf{liée} au modèle (pyfunc
-unique, contrôles au démarrage), \textbf{gouvernée} (promotion conditionnée à l'additivité, Spearman des
-importances), \textbf{surveillée} (PSI-SHAP calibré par $\delta$ et par un plancher de bruit) et
-\textbf{reproductible} (champion versionné, portable entre systèmes).
+L'explication est un artefact MLOps à part entière : \textbf{liée} au modèle (pyfunc unique, contrôles au
+démarrage), \textbf{gouvernée} (additivité, Spearman des importances), \textbf{surveillée} (PSI-SHAP calibré
+par $\delta$ et un plancher de bruit) et \textbf{reproductible} (champion versionné et portable).
 
 \subsection{Limites principales}
 \begin{itemize}\setlength{\itemsep}{0pt}
-\item Jeu de 1\,000 dossiers datant de 1994 : les intervalles CV ($\pm$0,03 d'AUC) sont larges et certaines
-régularités (historique « critique » protecteur) ne sont pas causales.
-\item Le retrait des attributs sensibles n'exclut pas les proxys ; aucune mesure d'équité par groupe n'a été
-réalisée.
-\item SHAP explique le modèle, pas le monde : les contributions de variables corrélées se partagent
-arbitrairement.
+\item Jeu de 1\,000 dossiers (1994) : intervalles CV larges ($\pm$0,03 d'AUC), régularités non causales.
+\item Le retrait des attributs sensibles n'exclut pas les proxys ; pas de mesure d'équité par groupe.
+\item SHAP explique le modèle, pas le monde : des variables corrélées se partagent les contributions.
 \item Dérives simulées et non observées ; seuils $\delta$ et 0,25 fixés par jugement d'expert.
-\item Narrateur lent sur CPU (37~s médian) ; 12\pct des textes non vus restent rejetés (surtout des sens
-inversés sur des facteurs contre-intuitifs), et le contrôle, lexical, laisse passer une tournure maladroite.
+\item Narrateur lent sur CPU (37~s médian) ; 12\pct{} des textes non vus rejetés, surtout des sens inversés.
 \end{itemize}
 
 \subsection{Perspectives}
 \begin{itemize}\setlength{\itemsep}{0pt}
 \item Audit d'équité (parité démographique et égalité des chances sur l'âge) et recherche de proxys.
-\item Explications contrefactuelles (« quel changement ferait accepter le dossier ? »), plus actionnables
-pour le client.
-\item Monitoring planifié sur fenêtres glissantes et alerte déclenchant un réentraînement candidat.
-\item Narrateur : contrôle sémantique des phrases hors facteurs (modèle d'inférence textuelle), génération
-contrainte par gabarit, évaluation humaine des textes.
-\item Déploiement cloud de l'image et registre MLflow partagé.
+\item Explications contrefactuelles («~que changer pour être accepté ?~»), plus actionnables.
+\item Narrateur : contrôle sémantique (inférence textuelle) et évaluation humaine des textes.
+\item Monitoring planifié sur fenêtres glissantes ; déploiement cloud et registre MLflow partagé.
 \end{itemize}
 
 % ------------------------------------------------------------------ références
