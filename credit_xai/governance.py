@@ -21,16 +21,73 @@ def cross_validate(
     numeric: list[str],
     folds: int = config.CV_FOLDS,
     seed: int = config.SEED,
-) -> pd.DataFrame:
-    """AUC et Brier par pli (StratifiedKFold mélangé, graine fixe → mêmes plis pour toutes les variantes)."""
+    return_oof: bool = False,
+) -> pd.DataFrame | tuple[pd.DataFrame, pd.Series]:
+    """AUC et Brier par pli (StratifiedKFold mélangé, graine fixe → mêmes plis pour toutes les variantes).
+
+    Avec `return_oof`, renvoie aussi les probabilités hors pli (une par ligne de X, prédite par le modèle
+    qui ne l'a pas vue) : base de la confirmation du seuil.
+    """
     rows = []
+    oof = pd.Series(np.nan, index=X.index, name="oof_proba")
     skf = StratifiedKFold(n_splits=folds, shuffle=True, random_state=seed)
     for fold, (tr, va) in enumerate(skf.split(X, y)):
         pipe = build_pipeline(categorical=categorical, numeric=numeric, seed=seed)
         pipe.fit(X.iloc[tr], y.iloc[tr])
         p = pipe.predict_proba(X.iloc[va])[:, 1]
+        oof.iloc[va] = p
         rows.append({"fold": fold, "auc": roc_auc_score(y.iloc[va], p), "brier": brier_score_loss(y.iloc[va], p)})
-    return pd.DataFrame(rows)
+    cv = pd.DataFrame(rows)
+    return (cv, oof) if return_oof else cv
+
+
+# --------------------------------------------------------------------------- seuil de décision
+def expected_cost(y: np.ndarray, proba: np.ndarray, threshold: float) -> float:
+    """Coût = COST_FN × FN + COST_FP × FP (décision « refus » si proba ≥ seuil)."""
+    pred = np.asarray(proba) >= threshold
+    y = np.asarray(y)
+    return float(config.COST_FN * ((~pred) & (y == 1)).sum() + config.COST_FP * (pred & (y == 0)).sum())
+
+
+def cost_curve(y: np.ndarray, proba: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    lo, hi, step = config.THRESHOLD_GRID
+    grid = np.round(np.arange(lo, hi + step / 2, step), 2)
+    return grid, np.array([expected_cost(y, proba, t) for t in grid])
+
+
+def select_threshold(
+    y_oof: np.ndarray,
+    p_oof: np.ndarray,
+    theoretical: float = config.THEORETICAL_THRESHOLD,
+    tolerance: float = config.THRESHOLD_TOLERANCE,
+) -> dict:
+    """Règle : seuil théorique gardé si coût OOF(théorique) ≤ (1 + tolérance) × coût OOF optimal, sinon optimum."""
+    grid, costs = cost_curve(y_oof, p_oof)
+    i = int(np.argmin(costs))  # plus petit seuil en cas d'égalité
+    optimal, cost_opt = float(grid[i]), float(costs[i])
+    cost_theo = expected_cost(y_oof, p_oof, theoretical)
+    if cost_opt > 0:
+        excess = cost_theo / cost_opt - 1
+    else:  # optimum parfait : le théorique n'est acceptable que s'il est lui aussi sans coût
+        excess = 0.0 if cost_theo == 0 else float("inf")
+    keep = excess <= tolerance
+    return {
+        "grid": grid,
+        "oof_costs": costs,
+        "theoretical_threshold": theoretical,
+        "oof_optimal_threshold": optimal,
+        "oof_cost_at_theoretical": cost_theo,
+        "oof_cost_at_optimal": cost_opt,
+        "oof_cost_at_0_5": expected_cost(y_oof, p_oof, 0.5),
+        "oof_cost_excess_theoretical": excess,
+        "threshold": theoretical if keep else optimal,
+        "strategy": "theoretical" if keep else "oof_optimal",
+        "rule": (
+            f"seuil théorique {theoretical:.3f} conservé si coût OOF ≤ optimum × {1 + tolerance:.2f}, "
+            f"sinon optimum OOF ; excès observé {excess:+.1%} → "
+            + (f"théorique {theoretical:.3f} conservé" if keep else f"optimum OOF {optimal:.2f} retenu")
+        ),
+    }
 
 
 def summarize_cv(cv: pd.DataFrame, suffix: str = "") -> dict[str, float]:

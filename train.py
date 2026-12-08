@@ -57,37 +57,20 @@ from credit_xai.explain import (  # noqa: E402
     top_k,
 )
 from credit_xai.features import build_pipeline  # noqa: E402
-from credit_xai.governance import Candidate, cross_validate, decide_promotion, summarize_cv  # noqa: E402
+from credit_xai.governance import (  # noqa: E402
+    Candidate,
+    cost_curve,
+    cross_validate,
+    decide_promotion,
+    expected_cost,
+    select_threshold,
+    summarize_cv,
+)
 
 log = logging.getLogger("train")
 
 
 # --------------------------------------------------------------------------- seuil et métriques
-def expected_cost(y: np.ndarray, proba: np.ndarray, threshold: float) -> float:
-    pred = (proba >= threshold).astype(int)
-    fn = int(((pred == 0) & (y == 1)).sum())
-    fp = int(((pred == 1) & (y == 0)).sum())
-    return config.COST_FN * fn + config.COST_FP * fp
-
-
-def choose_threshold(y_val: np.ndarray, p_val: np.ndarray) -> dict:
-    grid = np.round(np.arange(0.01, 1.0, 0.01), 2)
-    costs = np.array([expected_cost(y_val, p_val, t) for t in grid])
-    best = float(grid[int(np.argmin(costs))])  # argmin → plus petit seuil en cas d'égalité
-    theo = config.THEORETICAL_THRESHOLD
-    chosen = best if config.THRESHOLD_STRATEGY == "validation" else theo
-    return {
-        "grid": grid,
-        "costs": costs,
-        "val_optimal_threshold": best,
-        "theoretical_threshold": theo,
-        "threshold": chosen,
-        "val_cost_at_theoretical": expected_cost(y_val, p_val, theo),
-        "val_cost_at_optimal": float(costs.min()),
-        "val_cost_at_0_5": expected_cost(y_val, p_val, 0.5),
-    }
-
-
 def expected_calibration_error(y: np.ndarray, proba: np.ndarray, n_bins: int = 10) -> float:
     bins = np.quantile(proba, np.linspace(0, 1, n_bins + 1))
     idx = np.clip(np.searchsorted(bins, proba, side="right") - 1, 0, n_bins - 1)
@@ -138,15 +121,23 @@ def plot_reliability(curves: dict[str, tuple[np.ndarray, np.ndarray]], path: Pat
     plt.close(fig)
 
 
-def plot_cost_curve(th: dict, path: Path) -> None:
-    fig, ax = plt.subplots(figsize=(6, 4))
-    ax.plot(th["grid"], th["costs"])
+def plot_cost_curve(th: dict, y_val: np.ndarray, p_val: np.ndarray, path: Path) -> None:
+    """Coût moyen par dossier vs seuil : OOF (800, base de la décision) et validation (200, indicatif)."""
+    grid = th["grid"]
+    n_oof = th["n_oof"]
+    _, val_costs = cost_curve(y_val, p_val)
+    fig, ax = plt.subplots(figsize=(7, 4.5))
+    ax.plot(grid, th["oof_costs"] / n_oof, label=f"hors pli CV (n={n_oof})", lw=2)
+    ax.plot(grid, val_costs / len(y_val), label=f"validation (n={len(y_val)})", ls="--", alpha=0.6)
+    band = th["oof_cost_at_optimal"] * (1 + config.THRESHOLD_TOLERANCE) / n_oof
+    ax.axhline(band, c="grey", ls=":", lw=1, label=f"optimum OOF +{config.THRESHOLD_TOLERANCE:.0%}")
     ax.axvline(th["theoretical_threshold"], c="red", ls="--", label=f"théorique {th['theoretical_threshold']:.3f}")
-    best = th["val_optimal_threshold"]
-    ax.axvline(best, c="green", ls=":", label=f"optimum validation {best:.2f}")
+    best = th["oof_optimal_threshold"]
+    ax.axvline(best, c="green", ls=":", label=f"optimum OOF {best:.2f}")
     ax.set_xlabel("Seuil de décision")
-    ax.set_ylabel(f"Coût validation ({config.COST_FN:g}×FN + {config.COST_FP:g}×FP)")
-    ax.legend()
+    ax.set_ylabel(f"Coût moyen par dossier ({config.COST_FN:g}×FN + {config.COST_FP:g}×FP)")
+    ax.set_title(f"Seuil retenu : {th['threshold']:.3f} ({th['strategy']})")
+    ax.legend(fontsize=8)
     fig.tight_layout()
     fig.savefig(path, dpi=120)
     plt.close(fig)
@@ -187,7 +178,7 @@ def main(tracking_uri: str | None = None, artifact_root: str | None = None) -> d
 
     # --- validation croisée 5 plis sur train + validation (test réservé), avec / sans attributs sensibles
     dev_idx = s.X_train.index.append(s.X_val.index)
-    cv = cross_validate(X_all.loc[dev_idx], y.loc[dev_idx], CATEGORICAL, NUMERIC)
+    cv, oof = cross_validate(X_all.loc[dev_idx], y.loc[dev_idx], CATEGORICAL, NUMERIC, return_oof=True)
     cv_sens = cross_validate(X_all.loc[dev_idx], y.loc[dev_idx], ALL_CATEGORICAL, NUMERIC)
     cv_metrics = {**summarize_cv(cv), **summarize_cv(cv_sens, "_with_sensitive")}
     cv_metrics["cv_auc_delta_without_sensitive"] = cv_metrics["cv_auc_mean"] - cv_metrics["cv_auc_mean_with_sensitive"]
@@ -200,7 +191,9 @@ def main(tracking_uri: str | None = None, artifact_root: str | None = None) -> d
 
     p_val = pipeline.predict_proba(s.X_val)[:, 1]
     p_test = pipeline.predict_proba(s.X_test)[:, 1]
-    th = choose_threshold(s.y_val.to_numpy(), p_val)
+    # --- seuil : confirmé sur les 800 prédictions hors pli (règle des 5 %)
+    th = select_threshold(y.loc[dev_idx].to_numpy(), oof.to_numpy())
+    th["n_oof"] = len(oof)
     threshold = th["threshold"]
 
     # --- SHAP
@@ -221,10 +214,14 @@ def main(tracking_uri: str | None = None, artifact_root: str | None = None) -> d
         **classification_metrics("test", s.y_test.to_numpy(), p_test, threshold),
         **{k: v for k, v in classification_metrics("val", s.y_val.to_numpy(), p_val, threshold).items()
            if k.split("_", 1)[1] in {"auc", "logloss", "brier", "brier_baseline", "ece"}},
-        "val_optimal_threshold": th["val_optimal_threshold"],
-        "val_cost_at_theoretical": th["val_cost_at_theoretical"],
-        "val_cost_at_optimal": th["val_cost_at_optimal"],
-        "val_cost_at_0_5": th["val_cost_at_0_5"],
+        "threshold": threshold,
+        "theoretical_threshold": th["theoretical_threshold"],
+        "oof_optimal_threshold": th["oof_optimal_threshold"],
+        "oof_cost_at_theoretical": th["oof_cost_at_theoretical"],
+        "oof_cost_at_optimal": th["oof_cost_at_optimal"],
+        "oof_cost_at_0_5": th["oof_cost_at_0_5"],
+        "oof_cost_excess_theoretical": th["oof_cost_excess_theoretical"],
+        "val_cost_at_threshold": expected_cost(s.y_val.to_numpy(), p_val, threshold),
         "shap_base_value": base,
         "shap_additivity_max_error": add_err,
         "shap_additivity_ok": float(additivity_ok),
@@ -243,9 +240,12 @@ def main(tracking_uri: str | None = None, artifact_root: str | None = None) -> d
         "n_test": len(s.X_test),
         "cost_fn": config.COST_FN,
         "cost_fp": config.COST_FP,
-        "threshold_strategy": config.THRESHOLD_STRATEGY,
-        "theoretical_threshold": round(th["theoretical_threshold"], 6),
-        "threshold": round(threshold, 6),
+        "threshold_strategy": th["strategy"],
+        "threshold_rule": th["rule"],
+        "threshold_tolerance": config.THRESHOLD_TOLERANCE,
+        "threshold_source": "prédictions hors pli CV 5 plis (train + validation)",
+        "theoretical_threshold_param": round(th["theoretical_threshold"], 6),
+        "threshold_param": round(threshold, 6),
         "scale_pos_weight": "non utilisé (probabilités non faussées)",
         "shap_explainer": "TreeExplainer tree_path_dependent, sortie log-odds",
         "reference_set": "train",
@@ -280,7 +280,11 @@ def main(tracking_uri: str | None = None, artifact_root: str | None = None) -> d
         eval_dir.mkdir()
         curves = {"validation": (s.y_val, p_val), "test": (s.y_test, p_test)}
         plot_reliability(curves, eval_dir / "reliability_curve.png")
-        plot_cost_curve(th, eval_dir / "cost_vs_threshold.png")
+        plot_cost_curve(th, s.y_val.to_numpy(), p_val, eval_dir / "cost_vs_threshold.png")
+        pd.DataFrame({"threshold": th["grid"], "oof_cost": th["oof_costs"]}).to_csv(
+            eval_dir / "oof_cost_curve.csv", index=False
+        )
+        pd.DataFrame({"y": y.loc[dev_idx], "oof_proba": oof}).to_csv(eval_dir / "oof_predictions.csv")
         pd.concat([cv.assign(variant="sans_sensibles"), cv_sens.assign(variant="avec_sensibles")]).to_csv(
             eval_dir / "cv_folds.csv", index=False
         )
@@ -372,7 +376,8 @@ def main(tracking_uri: str | None = None, artifact_root: str | None = None) -> d
             "model_version": version,
             "run_id": run_id,
             "threshold": f"{threshold:.6f}",
-            "threshold_strategy": config.THRESHOLD_STRATEGY,
+            "threshold_strategy": th["strategy"],
+            "threshold_rule": th["rule"],
             "explainer": "TreeExplainer embarqué (cloudpickle)",
             "shap_version": shap.__version__,
             "xgboost_version": xgboost.__version__,
@@ -383,7 +388,7 @@ def main(tracking_uri: str | None = None, artifact_root: str | None = None) -> d
             client.set_model_version_tag(config.MODEL_NAME, version, key, val)
         client.update_model_version(
             config.MODEL_NAME, version,
-            description=f"XGBoost + TreeExplainer embarqué. Seuil {threshold:.3f} ({config.THRESHOLD_STRATEGY}). "
+            description=f"XGBoost + TreeExplainer embarqué. Seuil {threshold:.3f} ({th['strategy']}). "
                         f"AUC CV {metrics['cv_auc_mean']:.3f} ± {metrics['cv_auc_std']:.3f}, "
                         f"AUC test {metrics['test_auc']:.3f}, "
                         f"Brier {metrics['test_brier']:.3f}. Sans attributs sensibles ({', '.join(SENSITIVE)}).",
@@ -433,6 +438,7 @@ if __name__ == "__main__":
     print(f"AUC test {m['test_auc']:.3f} | Brier {m['test_brier']:.3f} (base {m['test_brier_baseline']:.3f}) "
           f"| ECE {m['test_ece']:.3f} | seuil {res['threshold']['threshold']:.3f} "
           f"| coût test {m['test_cost']:.0f} (à 0,5 : {m['test_cost_at_0_5']:.0f})")
+    print("Seuil :", res["threshold"]["rule"])
     print(f"CV 5 plis : AUC {m['cv_auc_mean']:.3f} ± {m['cv_auc_std']:.3f} | Brier {m['cv_brier_mean']:.3f} "
           f"± {m['cv_brier_std']:.3f} | avec attributs sensibles : AUC {m['cv_auc_mean_with_sensitive']:.3f} "
           f"(Δ {m['cv_auc_delta_without_sensitive']:+.4f})")

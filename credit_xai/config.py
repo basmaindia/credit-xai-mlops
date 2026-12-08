@@ -23,9 +23,10 @@ SEED = 42
 COST_FN = 5.0
 COST_FP = 1.0
 THEORETICAL_THRESHOLD = COST_FP / (COST_FP + COST_FN)  # ≈ 0,167
-# "theoretical" : seuil de Bayes (robuste, la validation ne compte que 200 lignes) ;
-# "validation"  : seuil minimisant le coût sur la validation.
-THRESHOLD_STRATEGY = os.getenv("THRESHOLD_STRATEGY", "theoretical")
+# Confirmation sur les prédictions hors pli (OOF) de la CV (800 lignes) : on garde le seuil théorique si son
+# coût OOF est à moins de THRESHOLD_TOLERANCE (5 %) de l'optimum OOF, sinon on prend l'optimum OOF.
+THRESHOLD_TOLERANCE = 0.05
+THRESHOLD_GRID = (0.01, 0.99, 0.01)
 
 # Validation croisée stratifiée (sur train + validation, le test reste réservé) : métriques de référence
 CV_FOLDS = 5

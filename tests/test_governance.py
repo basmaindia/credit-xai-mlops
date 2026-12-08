@@ -2,12 +2,19 @@
 from __future__ import annotations
 
 import mlflow
+import numpy as np
 import pandas as pd
 import pytest
 
 from credit_xai import config
 from credit_xai.data import FEATURES, SENSITIVE
-from credit_xai.governance import Candidate, decide_promotion, importance_spearman, summarize_cv
+from credit_xai.governance import (
+    Candidate,
+    decide_promotion,
+    importance_spearman,
+    select_threshold,
+    summarize_cv,
+)
 from credit_xai.pyfunc_model import shap_columns
 
 IMP = pd.Series({"a": 0.9, "b": 0.5, "c": 0.3, "d": 0.1})
@@ -116,3 +123,32 @@ def test_retraining_compares_shap_ranking_to_champion(trained, retrained):
     mv = client.get_model_version_by_alias(config.MODEL_NAME, config.CHAMPION_ALIAS)
     assert str(mv.version) == retrained["model_version"]
     assert "promotion" in mv.tags
+
+
+# --------------------------------------------------------------------------- seuil (prédictions hors pli)
+def test_threshold_rule_keeps_theoretical_when_close_to_optimum():
+    rng = np.random.default_rng(0)
+    y = rng.integers(0, 2, 2000)
+    p = np.clip(y * 0.5 + rng.normal(0.25, 0.2, 2000), 0, 1)  # optimum proche du théorique
+    th = select_threshold(y, p, theoretical=0.17, tolerance=10.0)  # tolérance énorme → théorique gardé
+    assert th["strategy"] == "theoretical" and th["threshold"] == 0.17
+
+
+def test_threshold_rule_switches_to_oof_optimum_beyond_tolerance():
+    y = np.array([0] * 80 + [1] * 20)
+    p = np.r_[np.full(80, 0.3), np.full(20, 0.9)]  # séparation parfaite à 0,3 < seuil ≤ 0,9
+    th = select_threshold(y, p, theoretical=0.167, tolerance=0.05)
+    assert th["oof_cost_at_optimal"] == 0
+    assert th["oof_cost_at_theoretical"] == 80  # 80 faux positifs au seuil théorique
+    assert th["strategy"] == "oof_optimal"
+    assert 0.3 < th["threshold"] <= 0.9
+
+
+def test_threshold_logged(trained):
+    m = trained["metrics"]
+    for key in ("threshold", "theoretical_threshold", "oof_optimal_threshold",
+                "oof_cost_at_theoretical", "oof_cost_at_optimal", "oof_cost_excess_theoretical"):
+        assert key in m
+    assert trained["threshold"]["n_oof"] == len(trained["split"].X_train) + len(trained["split"].X_val)
+    keep = m["oof_cost_at_theoretical"] <= (1 + config.THRESHOLD_TOLERANCE) * m["oof_cost_at_optimal"]
+    assert m["threshold"] == pytest.approx(m["theoretical_threshold"] if keep else m["oof_optimal_threshold"])
