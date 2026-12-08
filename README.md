@@ -299,7 +299,7 @@ du candidat et du champion est consignée, avec une alerte si elle passe sous 0,
 
 ## Tests et intégration continue
 
-`pytest` regroupe 74 tests, plus 1 `xfail` qui documente le bug SHAP.
+`pytest` regroupe 75 tests, plus 1 `xfail` qui documente le bug SHAP.
 
 | Domaine | Ce qui est testé |
 |---|---|

@@ -17,7 +17,7 @@ flavors:
       conda: conda.yaml
       virtualenv: python_env.yaml
     loader_module: mlflow.pyfunc.loaders.code_model
-    model_code_path: C:\Users\PC\Documents\credit-xai-mlops\credit_xai\serving_model.py
+    model_code_path: serving_model.py
     python_version: 3.11.9
     streamable: false
 is_signature_from_type_hint: false

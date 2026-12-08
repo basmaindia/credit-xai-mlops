@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import ntpath
 import shutil
 import sys
 from datetime import UTC, datetime
@@ -24,6 +25,23 @@ import mlflow  # noqa: E402
 from credit_xai import config  # noqa: E402
 from credit_xai.service import resolve_version  # noqa: E402
 from monitoring.common import logged_model_id  # noqa: E402
+
+
+def make_portable(model_dir: Path) -> None:
+    r"""MLflow 3.18 (models-from-code) écrit dans MLmodel le chemin ABSOLU du fichier de code
+    (`model_code_path: C:\...\serving_model.py`) et le recharge via os.path.basename : sous Linux, basename ne
+    coupe pas sur « \ » → fichier introuvable. Le fichier est copié à la racine du modèle : on n'en garde que le
+    nom, ce qui rend le modèle exporté chargeable sur toutes les plateformes."""
+    mlmodel = model_dir / "MLmodel"
+    lines = mlmodel.read_text(encoding="utf-8").splitlines()
+    for i, line in enumerate(lines):
+        key, sep, value = line.partition("model_code_path:")
+        if sep and not key.strip():
+            name = ntpath.basename(value.strip())  # coupe sur / et \
+            if not (model_dir / name).exists():
+                raise FileNotFoundError(f"Code du modèle absent de l'export : {model_dir / name}")
+            lines[i] = f"{key}model_code_path: {name}"
+    mlmodel.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def export(dst: str | Path, tracking_uri: str | None = None, model_uri: str | None = None) -> Path:
@@ -41,6 +59,7 @@ def export(dst: str | Path, tracking_uri: str | None = None, model_uri: str | No
     (dst / "model").mkdir()
     mlflow.artifacts.download_artifacts(artifact_uri=f"models:/{mv.name}/{mv.version}", dst_path=str(dst / "model"))
     shutil.rmtree(dst / "model" / "__pycache__", ignore_errors=True)
+    make_portable(dst / "model")
     client = mlflow.MlflowClient()
     for name in ("inputs_reference.parquet", "shap_reference.parquet", "reference_meta.json"):
         mlflow.artifacts.download_artifacts(run_id=mv.run_id, artifact_path=f"monitoring/{name}",

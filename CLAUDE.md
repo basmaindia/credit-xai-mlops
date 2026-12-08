@@ -175,6 +175,10 @@ notebooks/, report/         # EDA/SHAP, rapport + captures
   `registry_info.json` (version, run_id, model_id, tags figés hors `last_monitoring_*`, métriques cv_/test_),
   `monitoring/` (références entrées + SHAP du train). Produit par `python scripts/export_model.py` (défaut
   `--dst models/champion`) ; `config.CHAMPION_DIR`.
+- ⚠ **MLflow 3.18, portabilité des modèles « models-from-code »** : `MLmodel` contient le chemin ABSOLU du code
+  (`model_code_path: C:\Users\...\serving_model.py`), rechargé via `os.path.basename` → sous Linux (pas de coupe
+  sur `\`) le modèle exporté sous Windows est introuvable (constaté en CI). `export_model.make_portable` ne garde
+  que le nom du fichier (copié à la racine du modèle) ; test `test_versioned_champion_is_portable`.
 - Utilisent CE modèle (identique partout) : tests de monitoring (`tests/test_drift.py`), `validate_explanations.py`,
   `monitoring/simulate|psi_report|evidently_report` (option `--registry` pour le registre MLflow), la démo
   (`scripts/demo_llm.ps1`, config `credit-api` de `.claude/launch.json` ; `credit-api-registry` sert le registre).

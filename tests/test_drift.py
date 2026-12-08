@@ -158,6 +158,19 @@ def test_unimportant_feature_is_really_unimportant(champion):
     assert IMPORTANT_FEATURE in imp.index[:3]
 
 
+def test_versioned_champion_is_portable():
+    """Aucun chemin absolu (Windows ou POSIX) dans MLmodel : le champion versionné se charge partout."""
+    import ntpath
+    import posixpath
+
+    import yaml
+
+    flavor = yaml.safe_load((config.CHAMPION_DIR / "model" / "MLmodel").read_text(encoding="utf-8"))
+    code = flavor["flavors"]["python_function"]["model_code_path"]
+    assert ntpath.basename(code) == posixpath.basename(code) == code
+    assert (config.CHAMPION_DIR / "model" / code).exists()
+
+
 def test_versioned_champion_matches_its_registry_info(champion):
     inner, ref = champion
     info = json.loads((config.CHAMPION_DIR / "registry_info.json").read_text(encoding="utf-8"))
