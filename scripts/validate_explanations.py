@@ -89,7 +89,7 @@ def run(model_uri: str | None = None, tracking_uri: str | None = None) -> list[d
 
     ref = load_reference(tracking_uri, model_uri)
     floor = noise_floor(ref.inputs, ref.shap, len(X), CATEGORICAL)
-    unimportant = least_sensitive_feature(ref.shap)
+    unimportant = least_sensitive_feature(pipe, service.inner.explainer, s.X_test, ref.inputs)
     expected_status = {"normal": ("stable", "stable"), "drift_important": (None, "dérive"),
                        "drift_unimportant": ("dérive", "stable")}
     for scenario in SCENARIOS:

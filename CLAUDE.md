@@ -181,9 +181,11 @@ notebooks/, report/         # EDA/SHAP, rapport + captures
   3. `drift_unimportant` : 70 % des dossiers à ≥ 3 crédits (`existing_credits`, dernière par importance).
   ⚠ **Le modèle XGBoost n'est pas identique Windows / Linux** (mêmes données, même graine : les tirages
   subsample/colsample passent par la bibliothèque standard C++, MSVC ≠ libstdc++). Constaté en CI : sur le modèle
-  Linux, `existing_credits` n'est plus la moins importante et ses SHAP dérivent (PSI δ 0,44). → la variable du
-  scénario 3 est choisie sur la référence du modèle surveillé : `common.least_sensitive_feature` = étendue SHAP
-  p1–p99 minimale (v4 Windows : `existing_credits`, 0,16 log-odds → lot strictement identique) ; perturbation
+  Linux, `existing_credits` n'est plus la moins importante et ses SHAP dérivent (PSI δ 0,44) : une vraie dérive
+  d'explication pour ce modèle. L'étendue SHAP p1–p99 de la référence ne suffit pas (≥ 3 crédits = ~3 % des
+  dossiers, hors étendue). → la variable du scénario 3 est **mesurée** sur le modèle surveillé :
+  `common.least_sensitive_feature` = variable dont la perturbation déplace le moins l'explication (moyenne par
+  dossier de Σ |ΔSHAP|). v4 Windows : `existing_credits` (0,088 contre ≥ 0,149) → lot strictement identique ; perturbation
   numérique max(x, p75) + max(1, IQR) bornée par le schéma, catégorielle → modalité la plus rare.
   `simulate` écrit la variable retenue dans `scenarios.json`.
 - `monitoring/psi_report.py` : CSV par scénario, `summary.json`, `psi_heatmap.png` (entrées vs SHAP, bleu

@@ -100,8 +100,8 @@ def scenario_results(trained):
     pipe, expl, s = trained["pipeline"], trained["explainer"], trained["split"]
     ref_shap, _ = shap_values(pipe, expl, s.X_train)
     floor = noise_floor(s.X_train, ref_shap, len(s.X_test), CATEGORICAL)
-    unimportant = least_sensitive_feature(ref_shap)
-    out = {"_unimportant": unimportant, "_ref_shap": ref_shap}
+    unimportant = least_sensitive_feature(pipe, expl, s.X_test, s.X_train)
+    out = {"_unimportant": unimportant}
     for name in SCENARIOS:
         batch = make_batch(name, s.X_test, unimportant=unimportant, reference=s.X_train)
         cur_shap, _ = shap_values(pipe, expl, batch)
@@ -144,11 +144,12 @@ def test_drift_on_unimportant_feature_leaves_explanations_stable(scenario_result
 
 
 def test_unimportant_feature_is_really_unimportant(trained, scenario_results):
-    imp, f = trained["importance"], scenario_results["_unimportant"]
-    ref_shap = scenario_results["_ref_shap"]
-    spread = ref_shap.quantile(0.99) - ref_shap.quantile(0.01)
-    assert spread[f] == spread.min()
-    assert f in imp.index[len(imp) // 2:]  # dans la moitié la moins importante
+    from monitoring.common import explanation_sensitivity
+
+    imp, f, s = trained["importance"], scenario_results["_unimportant"], trained["split"]
+    sens = explanation_sensitivity(trained["pipeline"], trained["explainer"], s.X_test, s.X_train)
+    assert sens.index[0] == f
+    assert sens[f] < sens[IMPORTANT_FEATURE] / 3  # la dérive retenue déplace bien moins l'explication
     assert IMPORTANT_FEATURE in imp.index[:3]
 
 

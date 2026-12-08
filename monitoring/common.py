@@ -30,15 +30,28 @@ SCENARIOS = {
 IMPORTANT_FEATURE = "duration"
 # Variable « peu importante » du champion v4 (entraîné sous Windows). Le modèle n'est PAS identique d'une
 # plateforme à l'autre (tirages subsample/colsample de XGBoost via la bibliothèque standard C++) : les scénarios
-# choisissent donc la variable à partir de la référence SHAP du modèle surveillé (least_sensitive_feature).
+# choisissent donc la variable à partir du modèle surveillé (least_sensitive_feature).
 UNIMPORTANT_FEATURE = "existing_credits"
 
 
-def least_sensitive_feature(ref_shap: pd.DataFrame) -> str:
-    """Variable dont la contribution SHAP varie le moins sur la référence (étendue p1–p99, en log-odds) :
-    la faire dériver ne peut pas déplacer l'explication de façon matérielle."""
-    spread = ref_shap.quantile(0.99) - ref_shap.quantile(0.01)
-    return str(spread.idxmin())
+def explanation_sensitivity(pipeline, explainer, X: pd.DataFrame, reference: pd.DataFrame) -> pd.Series:
+    """Pour chaque variable : déplacement moyen de l'explication, Σ_variables |ΔSHAP| par dossier (log-odds),
+    quand on applique à cette variable la perturbation du scénario drift_unimportant. Mesuré, pas supposé :
+    une variable rare dans la référence peut avoir une étendue SHAP faible et pourtant peser une fois décalée."""
+    from credit_xai.explain import shap_values
+
+    base, _ = shap_values(pipeline, explainer, X)
+    out = {}
+    for f in FEATURES:
+        moved, _ = shap_values(pipeline, explainer, make_batch("drift_unimportant", X, unimportant=f,
+                                                                reference=reference))
+        out[f] = float((moved - base).abs().sum(axis=1).mean())
+    return pd.Series(out).sort_values()
+
+
+def least_sensitive_feature(pipeline, explainer, X: pd.DataFrame, reference: pd.DataFrame) -> str:
+    """Variable dont la dérive simulée déplace le moins l'explication (existing_credits pour le champion v4)."""
+    return str(explanation_sensitivity(pipeline, explainer, X, reference).index[0])
 
 
 def _upper_bound(feature: str) -> float:

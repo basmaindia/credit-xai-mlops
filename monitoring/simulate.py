@@ -16,6 +16,7 @@ from pathlib import Path
 if __package__ in (None, ""):  # exécution directe : python monitoring/simulate.py
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import mlflow  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app import create_app  # noqa: E402
@@ -39,8 +40,10 @@ def simulate(
 ) -> dict[str, Path]:
     X, y = load_credit()
     X_test = split(X[FEATURES], y).X_test
-    ref = load_reference(tracking_uri, model_uri)
-    unimportant = least_sensitive_feature(ref.shap)  # dépend du modèle surveillé (voir monitoring/common.py)
+    ref = load_reference(tracking_uri, model_uri)  # fixe aussi l'URI de tracking
+    inner = mlflow.pyfunc.load_model(model_uri or config.MODEL_URI).unwrap_python_model()
+    # dépend du modèle surveillé (voir monitoring/common.py)
+    unimportant = least_sensitive_feature(inner.pipeline, inner.explainer, X_test, ref.inputs)
     log_dir = Path(log_dir)
     log_dir.mkdir(parents=True, exist_ok=True)
     paths = {}
@@ -59,7 +62,7 @@ def simulate(
         print(f"{scenario:<18} {len(batch)} dossiers → {path}")
     meta = {"scenarios": SCENARIOS, "unimportant_feature": unimportant, "model_version": ref.model_version}
     (log_dir / "scenarios.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"Variable « peu importante » (étendue SHAP minimale) : {unimportant}")
+    print(f"Variable « peu importante » (dérive qui déplace le moins l'explication) : {unimportant}")
     return paths
 
 
