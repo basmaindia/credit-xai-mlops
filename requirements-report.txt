@@ -1,0 +1,5 @@
+# Rapport : captures d'écran (scripts/capture_screens.py) et figures (scripts/report_figures.py).
+# Hors CI et hors image Docker. Après installation : python -m playwright install chromium
+-r requirements.txt
+-r requirements-ui.txt
+playwright==1.65.3

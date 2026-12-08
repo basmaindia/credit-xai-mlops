@@ -385,11 +385,24 @@ models/champion/          champion v4 figé : pyfunc (modèle + explainer), regi
 monitoring/               simulate.py, psi_report.py, evidently_report.py, reports/
 ui/                       interface de démo Streamlit (client de l'API, dossiers d'exemple)
 scripts/                  validate_explanations.py, check_training.py, export_model.py, demo_requests.py,
-                          demo_llm.ps1, checks/
+                          demo_llm.ps1, capture_screens.py, report_figures.py, checks/
 tests/                    tests pytest (SHAP, API, gouvernance, dérive, fidélité, export, entraînement, UI)
 docs/                     captures d'écran
+rapport/                  rapport final (main.tex, main.pdf), figures et captures générées par script
 Dockerfile, .dockerignore, requirements*.txt, pyproject.toml, .github/workflows/ci.yml
 ```
+
+## Rapport
+
+Le rapport final, [`rapport/main.pdf`](rapport/main.pdf), fait 10 pages. Ses figures et captures sont
+reproductibles à partir du champion versionné. Les dépendances sont dans `requirements-report.txt`, puis il faut
+lancer `python -m playwright install chromium`.
+
+- `python scripts/report_figures.py` produit `architecture`, `calibration`, `shap_global`, `shap_local` et
+  `psi_scenarios`. Il écrit aussi `chiffres.json`, qui recalcule tous les chiffres cités.
+- `python scripts/capture_screens.py` lance l'API, Streamlit et l'UI MLflow, puis enregistre les captures
+  `screen_*.png` et arrête les serveurs. Ollama doit tourner pour le texte LLM.
+- `tectonic rapport/main.tex` compile le rapport ; pdfLaTeX convient aussi.
 
 ## Limites connues
 

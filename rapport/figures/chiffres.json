@@ -1,0 +1,502 @@
+{
+  "source": "models/champion (v4, run d1ac1a0c2e8c4f3394448af890eb75b5)",
+  "data": {
+    "n": 1000,
+    "default_rate": 0.3,
+    "n_train": 600,
+    "n_val": 200,
+    "n_test": 200,
+    "n_features": 18
+  },
+  "registry": {
+    "cv_auc_delta_without_sensitive": -0.0004092261904760086,
+    "cv_auc_mean": 0.7831473214285716,
+    "cv_auc_mean_with_sensitive": 0.7835565476190476,
+    "cv_auc_std": 0.030708137423484817,
+    "cv_auc_std_with_sensitive": 0.028085210579377604,
+    "cv_brier_delta_without_sensitive": -0.0026344150304794256,
+    "cv_brier_mean": 0.1675271600484848,
+    "cv_brier_mean_with_sensitive": 0.17016157507896423,
+    "cv_brier_std": 0.016217017861841324,
+    "cv_brier_std_with_sensitive": 0.017300592033241684,
+    "test_accuracy": 0.635,
+    "test_auc": 0.7910714285714285,
+    "test_brier": 0.16496390104293823,
+    "test_brier_baseline": 0.20999999999999996,
+    "test_cost": 109.0,
+    "test_cost_at_0_5": 149.0,
+    "test_cost_per_applicant": 0.545,
+    "test_ece": 0.08191394850611688,
+    "test_fn": 9.0,
+    "test_fp": 64.0,
+    "test_logloss": 0.5109572410583496,
+    "test_precision_bad": 0.4434782608695652,
+    "test_recall_bad": 0.85,
+    "test_tn": 76.0,
+    "test_tp": 51.0,
+    "tags": {
+      "model_version": "4",
+      "run_id": "d1ac1a0c2e8c4f3394448af890eb75b5",
+      "threshold": "0.166667",
+      "threshold_strategy": "theoretical",
+      "threshold_rule": "seuil théorique 0.167 conservé si coût OOF ≤ optimum × 1.05, sinon optimum OOF ; excès observé +0.5% → théorique 0.167 conservé",
+      "explainer": "TreeExplainer embarqué (cloudpickle)",
+      "shap_version": "0.51.0",
+      "xgboost_version": "3.2.0",
+      "test_auc": "0.7911",
+      "cv_auc": "0.7831 ± 0.0307",
+      "excluded_features": "personal_status,foreign_worker",
+      "promotion": "promue : cv_auc_mean 0.7831 vs champion 0.7831 (marge 0.01) (champion précédent : v3)"
+    }
+  },
+  "test": {
+    "auc": 0.7911,
+    "brier": 0.165,
+    "brier_baseline": 0.21,
+    "ece": 0.0819,
+    "threshold": 0.16666666666666666,
+    "confusion": {
+      "tp": 51,
+      "fp": 64,
+      "fn": 9,
+      "tn": 76
+    },
+    "recall": 0.85,
+    "precision": 0.443,
+    "cost": 109,
+    "cost_at_0_5": 149,
+    "refusal_rate": 0.575
+  },
+  "shap": {
+    "base_value": -0.8497,
+    "additivity_max_error_test": 4.5103952288627625e-06,
+    "embedded_equals_recreated_max_diff": 0.0
+  },
+  "local_examples": [
+    {
+      "id": 0,
+      "actual_default": false,
+      "probability": 0.4775,
+      "decision": "refus",
+      "case": "FP",
+      "top3": "[{\"feature\": \"savings_status\", \"value\": \">=1000\", \"shap\": -0.971049427986145, \"effect\": \"diminue le risque\"}, {\"feature\": \"other_payment_plans\", \"value\": \"bank\", \"shap\": 0.559780478477478, \"effect\": \"augmente le risque\"}, {\"feature\": \"duration\", \"value\": 18.0, \"shap\": 0.3857879042625427, \"effect\": \"augmente le risque\"}]"
+    },
+    {
+      "id": 1,
+      "actual_default": false,
+      "probability": 0.0526,
+      "decision": "accord",
+      "case": "VN",
+      "top3": "[{\"feature\": \"purpose\", \"value\": \"used car\", \"shap\": -1.3862758874893188, \"effect\": \"diminue le risque\"}, {\"feature\": \"credit_history\", \"value\": \"critical/other existing credit\", \"shap\": -0.6252999901771545, \"effect\": \"diminue le risque\"}, {\"feature\": \"checking_status\", \"value\": \"0<=X<200\", \"shap\": 0.600096583366394, \"effect\": \"augmente le risque\"}]"
+    },
+    {
+      "id": 2,
+      "actual_default": true,
+      "probability": 0.6684,
+      "decision": "refus",
+      "case": "VP",
+      "top3": "[{\"feature\": \"checking_status\", \"value\": \"<0\", \"shap\": 0.9776350259780884, \"effect\": \"augmente le risque\"}, {\"feature\": \"duration\", \"value\": 24.0, \"shap\": 0.6192556619644165, \"effect\": \"augmente le risque\"}, {\"feature\": \"credit_amount\", \"value\": 1024.0, \"shap\": -0.263816237449646, \"effect\": \"diminue le risque\"}]"
+    },
+    {
+      "id": 4,
+      "actual_default": true,
+      "probability": 0.3465,
+      "decision": "refus",
+      "case": "VP",
+      "top3": "[{\"feature\": \"credit_history\", \"value\": \"critical/other existing credit\", \"shap\": -0.6248166561126709, \"effect\": \"diminue le risque\"}, {\"feature\": \"checking_status\", \"value\": \"0<=X<200\", \"shap\": 0.5289769768714905, \"effect\": \"augmente le risque\"}, {\"feature\": \"duration\", \"value\": 27.0, \"shap\": 0.44758549332618713, \"effect\": \"augmente le risque\"}]"
+    },
+    {
+      "id": 22,
+      "actual_default": true,
+      "probability": 0.042,
+      "decision": "accord",
+      "case": "FN",
+      "top3": "[{\"feature\": \"checking_status\", \"value\": \"no checking\", \"shap\": -1.0573636293411255, \"effect\": \"diminue le risque\"}, {\"feature\": \"credit_history\", \"value\": \"critical/other existing credit\", \"shap\": -0.794162929058075, \"effect\": \"diminue le risque\"}, {\"feature\": \"duration\", \"value\": 12.0, \"shap\": -0.42277026176452637, \"effect\": \"diminue le risque\"}]"
+    }
+  ],
+  "global_importance": {
+    "checking_status": 0.7221,
+    "duration": 0.5313,
+    "credit_amount": 0.4393,
+    "credit_history": 0.3596,
+    "savings_status": 0.309,
+    "purpose": 0.2749,
+    "installment_commitment": 0.2425,
+    "other_payment_plans": 0.2149,
+    "age": 0.1926,
+    "own_telephone": 0.1697,
+    "employment": 0.147,
+    "housing": 0.1131,
+    "job": 0.0976,
+    "property_magnitude": 0.0889,
+    "residence_since": 0.0841,
+    "num_dependents": 0.048,
+    "other_parties": 0.029,
+    "existing_credits": 0.0261
+  },
+  "monitoring": {
+    "normal": {
+      "n": 200,
+      "max_psi_input": 0.08703876969769668,
+      "max_psi_input_feature": "purpose",
+      "max_psi_shap": 0.08068671219809434,
+      "max_psi_shap_feature": "duration",
+      "max_psi_shap_raw": 0.08644306350091753,
+      "spearman_importance": 0.9979360165118679,
+      "status_input": "stable",
+      "status_shap": "stable",
+      "status": "stable",
+      "alert_threshold_input": 0.25,
+      "alert_threshold_shap": 0.25,
+      "refusal_rate": 0.575,
+      "mean_probability": 0.32014227339765056
+    },
+    "drift_important": {
+      "n": 200,
+      "max_psi_input": 4.96184082622748,
+      "max_psi_input_feature": "duration",
+      "max_psi_shap": 3.9984564897089334,
+      "max_psi_shap_feature": "duration",
+      "max_psi_shap_raw": 4.011487566484415,
+      "spearman_importance": 0.9917440660474718,
+      "status_input": "dérive",
+      "status_shap": "dérive",
+      "status": "dérive",
+      "alert_threshold_input": 0.25,
+      "alert_threshold_shap": 0.25,
+      "refusal_rate": 0.65,
+      "mean_probability": 0.4086023569968529
+    },
+    "drift_unimportant": {
+      "n": 200,
+      "max_psi_input": 0.9078648087897935,
+      "max_psi_input_feature": "existing_credits",
+      "max_psi_shap": 0.07055948406210391,
+      "max_psi_shap_feature": "duration",
+      "max_psi_shap_raw": 0.3675525764698283,
+      "spearman_importance": 0.9958720330237358,
+      "status_input": "dérive",
+      "status_shap": "stable",
+      "status": "dérive",
+      "alert_threshold_input": 0.25,
+      "alert_threshold_shap": 0.25,
+      "refusal_rate": 0.57,
+      "mean_probability": 0.32313507225597277
+    },
+    "noise_floor_n200": {
+      "n": 200,
+      "n_boot": 500,
+      "quantile": 0.95,
+      "input_p95": 0.18514301669198766,
+      "shap_p95": 0.10275981359042545,
+      "input_median": 0.08780405504950985,
+      "shap_median": 0.06197129661450722,
+      "input_threshold": 0.25,
+      "shap_threshold": 0.25
+    },
+    "per_feature": {
+      "normal": {
+        "checking_status": {
+          "psi_input": 0.002,
+          "psi_shap": 0.05,
+          "psi_shap_raw": 0.05
+        },
+        "duration": {
+          "psi_input": 0.006,
+          "psi_shap": 0.081,
+          "psi_shap_raw": 0.082
+        },
+        "credit_amount": {
+          "psi_input": 0.034,
+          "psi_shap": 0.048,
+          "psi_shap_raw": 0.048
+        },
+        "credit_history": {
+          "psi_input": 0.021,
+          "psi_shap": 0.017,
+          "psi_shap_raw": 0.054
+        },
+        "savings_status": {
+          "psi_input": 0.045,
+          "psi_shap": 0.032,
+          "psi_shap_raw": 0.055
+        },
+        "purpose": {
+          "psi_input": 0.087,
+          "psi_shap": 0.032,
+          "psi_shap_raw": 0.05
+        },
+        "installment_commitment": {
+          "psi_input": 0.018,
+          "psi_shap": 0.016,
+          "psi_shap_raw": 0.057
+        },
+        "other_payment_plans": {
+          "psi_input": 0.001,
+          "psi_shap": 0.019,
+          "psi_shap_raw": 0.065
+        },
+        "age": {
+          "psi_input": 0.065,
+          "psi_shap": 0.012,
+          "psi_shap_raw": 0.023
+        },
+        "own_telephone": {
+          "psi_input": 0.002,
+          "psi_shap": 0.002,
+          "psi_shap_raw": 0.032
+        },
+        "employment": {
+          "psi_input": 0.054,
+          "psi_shap": 0.004,
+          "psi_shap_raw": 0.023
+        },
+        "housing": {
+          "psi_input": 0.002,
+          "psi_shap": 0.001,
+          "psi_shap_raw": 0.035
+        },
+        "property_magnitude": {
+          "psi_input": 0.007,
+          "psi_shap": 0.01,
+          "psi_shap_raw": 0.045
+        },
+        "job": {
+          "psi_input": 0.015,
+          "psi_shap": 0.015,
+          "psi_shap_raw": 0.031
+        },
+        "residence_since": {
+          "psi_input": 0.012,
+          "psi_shap": 0.053,
+          "psi_shap_raw": 0.086
+        },
+        "num_dependents": {
+          "psi_input": 0.009,
+          "psi_shap": 0.014,
+          "psi_shap_raw": 0.06
+        },
+        "other_parties": {
+          "psi_input": 0.019,
+          "psi_shap": 0.0,
+          "psi_shap_raw": 0.019
+        },
+        "existing_credits": {
+          "psi_input": 0.005,
+          "psi_shap": 0.0,
+          "psi_shap_raw": 0.035
+        }
+      },
+      "drift_important": {
+        "checking_status": {
+          "psi_input": 0.002,
+          "psi_shap": 0.297,
+          "psi_shap_raw": 0.297
+        },
+        "duration": {
+          "psi_input": 4.962,
+          "psi_shap": 3.998,
+          "psi_shap_raw": 4.012
+        },
+        "credit_amount": {
+          "psi_input": 0.034,
+          "psi_shap": 0.094,
+          "psi_shap_raw": 0.094
+        },
+        "credit_history": {
+          "psi_input": 0.021,
+          "psi_shap": 0.026,
+          "psi_shap_raw": 0.119
+        },
+        "savings_status": {
+          "psi_input": 0.045,
+          "psi_shap": 0.452,
+          "psi_shap_raw": 0.532
+        },
+        "purpose": {
+          "psi_input": 0.087,
+          "psi_shap": 0.039,
+          "psi_shap_raw": 0.077
+        },
+        "installment_commitment": {
+          "psi_input": 0.018,
+          "psi_shap": 0.3,
+          "psi_shap_raw": 0.495
+        },
+        "other_payment_plans": {
+          "psi_input": 0.001,
+          "psi_shap": 0.007,
+          "psi_shap_raw": 0.102
+        },
+        "age": {
+          "psi_input": 0.065,
+          "psi_shap": 0.018,
+          "psi_shap_raw": 0.024
+        },
+        "own_telephone": {
+          "psi_input": 0.002,
+          "psi_shap": 0.002,
+          "psi_shap_raw": 0.051
+        },
+        "employment": {
+          "psi_input": 0.054,
+          "psi_shap": 0.071,
+          "psi_shap_raw": 0.186
+        },
+        "housing": {
+          "psi_input": 0.002,
+          "psi_shap": 0.0,
+          "psi_shap_raw": 0.031
+        },
+        "property_magnitude": {
+          "psi_input": 0.007,
+          "psi_shap": 0.064,
+          "psi_shap_raw": 0.174
+        },
+        "job": {
+          "psi_input": 0.015,
+          "psi_shap": 0.037,
+          "psi_shap_raw": 0.076
+        },
+        "residence_since": {
+          "psi_input": 0.012,
+          "psi_shap": 0.064,
+          "psi_shap_raw": 0.157
+        },
+        "num_dependents": {
+          "psi_input": 0.009,
+          "psi_shap": 0.007,
+          "psi_shap_raw": 0.046
+        },
+        "other_parties": {
+          "psi_input": 0.019,
+          "psi_shap": 0.0,
+          "psi_shap_raw": 0.027
+        },
+        "existing_credits": {
+          "psi_input": 0.005,
+          "psi_shap": 0.0,
+          "psi_shap_raw": 0.129
+        }
+      },
+      "drift_unimportant": {
+        "checking_status": {
+          "psi_input": 0.002,
+          "psi_shap": 0.05,
+          "psi_shap_raw": 0.05
+        },
+        "duration": {
+          "psi_input": 0.006,
+          "psi_shap": 0.071,
+          "psi_shap_raw": 0.072
+        },
+        "credit_amount": {
+          "psi_input": 0.034,
+          "psi_shap": 0.069,
+          "psi_shap_raw": 0.069
+        },
+        "credit_history": {
+          "psi_input": 0.021,
+          "psi_shap": 0.017,
+          "psi_shap_raw": 0.07
+        },
+        "savings_status": {
+          "psi_input": 0.045,
+          "psi_shap": 0.04,
+          "psi_shap_raw": 0.067
+        },
+        "purpose": {
+          "psi_input": 0.087,
+          "psi_shap": 0.051,
+          "psi_shap_raw": 0.087
+        },
+        "installment_commitment": {
+          "psi_input": 0.018,
+          "psi_shap": 0.014,
+          "psi_shap_raw": 0.039
+        },
+        "other_payment_plans": {
+          "psi_input": 0.001,
+          "psi_shap": 0.019,
+          "psi_shap_raw": 0.057
+        },
+        "age": {
+          "psi_input": 0.065,
+          "psi_shap": 0.011,
+          "psi_shap_raw": 0.021
+        },
+        "own_telephone": {
+          "psi_input": 0.002,
+          "psi_shap": 0.005,
+          "psi_shap_raw": 0.05
+        },
+        "employment": {
+          "psi_input": 0.054,
+          "psi_shap": 0.002,
+          "psi_shap_raw": 0.027
+        },
+        "housing": {
+          "psi_input": 0.002,
+          "psi_shap": 0.001,
+          "psi_shap_raw": 0.035
+        },
+        "property_magnitude": {
+          "psi_input": 0.007,
+          "psi_shap": 0.013,
+          "psi_shap_raw": 0.026
+        },
+        "job": {
+          "psi_input": 0.015,
+          "psi_shap": 0.018,
+          "psi_shap_raw": 0.051
+        },
+        "residence_since": {
+          "psi_input": 0.012,
+          "psi_shap": 0.053,
+          "psi_shap_raw": 0.086
+        },
+        "num_dependents": {
+          "psi_input": 0.009,
+          "psi_shap": 0.014,
+          "psi_shap_raw": 0.06
+        },
+        "other_parties": {
+          "psi_input": 0.019,
+          "psi_shap": 0.0,
+          "psi_shap_raw": 0.019
+        },
+        "existing_credits": {
+          "psi_input": 0.908,
+          "psi_shap": 0.0,
+          "psi_shap_raw": 0.368
+        }
+      }
+    }
+  },
+  "evidently": {
+    "normal": {
+      "drifted": 0,
+      "columns": 36,
+      "which": []
+    },
+    "drift_important": {
+      "drifted": 5,
+      "columns": 36,
+      "which": [
+        "duration",
+        "shap_employment",
+        "shap_property_magnitude",
+        "shap_duration",
+        "shap_installment_commitment"
+      ]
+    },
+    "drift_unimportant": {
+      "drifted": 2,
+      "columns": 36,
+      "which": [
+        "existing_credits",
+        "shap_existing_credits"
+      ]
+    }
+  }
+}

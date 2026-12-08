@@ -1,0 +1,71 @@
+{
+  "date": "2026-12-08T18:34:12.844649+00:00",
+  "attempts": [
+    {
+      "dossier": 2,
+      "attempt": 1,
+      "source": "fallback_fidelity",
+      "seconds": 30.0
+    },
+    {
+      "dossier": 2,
+      "attempt": 2,
+      "source": "fallback_fidelity",
+      "seconds": 18.3
+    },
+    {
+      "dossier": 2,
+      "attempt": 3,
+      "source": "fallback_fidelity",
+      "seconds": 14.7
+    },
+    {
+      "dossier": 0,
+      "attempt": 1,
+      "source": "llm",
+      "seconds": 27.4
+    },
+    {
+      "dossier": 22,
+      "attempt": 1,
+      "source": "fallback_fidelity",
+      "seconds": 29.5
+    },
+    {
+      "dossier": 22,
+      "attempt": 2,
+      "source": "llm",
+      "seconds": 11.1
+    }
+  ],
+  "files": [
+    "screen_ui_tp.png",
+    "screen_ui_fp.png",
+    "screen_ui_fn.png",
+    "screen_swagger.png",
+    "screen_mlflow_model.png",
+    "screen_mlflow_run.png"
+  ],
+  "ollama": {
+    "enabled": true,
+    "available": true,
+    "url": "http://127.0.0.1:11434",
+    "model": "llama3.2:latest",
+    "installed_models": [
+      "llama3.2:latest",
+      "nomic-embed-text:latest",
+      "mistral:7b-instruct",
+      "tinyllama:latest"
+    ],
+    "timeout_s": 60.0,
+    "stats": {
+      "requests": 6,
+      "llm_generated": 6,
+      "fidelity_passed": 2,
+      "fidelity_failed": 4,
+      "fallback_unavailable": 0,
+      "fallback_error": 0
+    },
+    "fidelity_rate": 0.3333333333333333
+  }
+}

@@ -1,0 +1,300 @@
+% Rapport - Mini-projet MLOps et Cloud computing : prédiction explicable du risque de défaut de crédit
+% Compilable tel quel sur Overleaf (pdfLaTeX) ou avec Tectonic/XeLaTeX.
+\documentclass[10pt,a4paper]{article}
+\usepackage{iftex}
+\ifPDFTeX
+  \usepackage[utf8]{inputenc}
+  \usepackage[T1]{fontenc}
+  \usepackage{lmodern}
+\else
+  \usepackage{fontspec}
+\fi
+\usepackage[french]{babel}
+\usepackage[a4paper,margin=1.75cm,top=1.6cm,bottom=1.8cm]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{caption}
+\usepackage{float}
+\usepackage[table]{xcolor}
+\usepackage{hyperref}
+
+\definecolor{marine}{HTML}{1F4E79}
+\definecolor{sarcelle}{HTML}{137C78}
+\definecolor{EnsamBlue}{RGB}{21,60,85}
+\hypersetup{colorlinks=true,linkcolor=marine,urlcolor=marine,citecolor=marine,
+  pdftitle={Prédiction explicable du risque de défaut de crédit},pdfauthor={Basma CHAOUKI, Hajar ABDELLAOUI}}
+\captionsetup{font=small,labelfont={bf,color=marine},skip=4pt}
+\setlength{\parskip}{3pt}
+\setlength{\parindent}{0pt}
+\setlength{\textfloatsep}{9pt plus 2pt minus 2pt}
+\setlength{\floatsep}{8pt plus 2pt minus 2pt}
+\setlength{\intextsep}{8pt plus 2pt minus 2pt}
+\renewcommand{\arraystretch}{1.08}
+\newcommand{\pct}{\,\%}
+\newcommand{\sect}[1]{\section{#1}\vspace{-2pt}}
+\addto\captionsfrench{\renewcommand{\contentsname}{Sommaire}}
+\makeatletter
+\renewcommand\subsection{\@startsection{subsection}{2}{\z@}{-1.6ex \@plus -.5ex \@minus -.2ex}{0.6ex}{\normalfont\large\bfseries}}
+\makeatother
+
+\begin{document}
+
+% ------------------------------------------------------------------ garde
+\hypersetup{pageanchor=false}
+\begin{titlepage}
+\thispagestyle{empty}
+\newgeometry{top=2.2cm,bottom=2.2cm,left=2.4cm,right=2.4cm}
+
+% ==================================================
+% LOGOS (fichiers à placer à la racine du projet Overleaf)
+% ==================================================
+\vspace*{-0.5cm}
+\noindent
+\begin{minipage}[c]{0.49\textwidth}
+    \raggedright
+    \includegraphics[height=2.8cm,keepaspectratio]{figures/logo-Ensam-rabat-.png}
+\end{minipage}
+\begin{minipage}[c]{0.49\textwidth}
+    \raggedleft
+    \includegraphics[height=2.8cm,keepaspectratio]{figures/Mohammed_V_Logo.png}
+\end{minipage}
+
+\vspace{1cm}
+
+% ==================================================
+% EN-TÊTE
+% ==================================================
+\begin{center}
+
+{\fontsize{19}{21}\selectfont
+\bfseries PROJET ACADÉMIQUE}\\[0.25cm]
+
+{\fontsize{14}{18}\selectfont
+\color{gray}
+MODULE MLOPS ET CLOUD COMPUTING}\\[0.3cm]
+
+{\fontsize{14}{16}\selectfont
+Filière : Ingénierie Numérique en Data Science
+et Intelligence Artificielle}
+
+\vspace{1cm}
+
+% ==================================================
+% TITRE DU PROJET
+% ==================================================
+{\color{EnsamBlue}\rule{\textwidth}{2pt}}
+
+\vspace{0.6cm}
+
+\begin{minipage}{0.96\textwidth}
+\centering
+{\fontsize{24}{32}\selectfont
+\bfseries\color{EnsamBlue}
+Prédiction explicable du risque de défaut de crédit :
+SHAP, MLflow et surveillance de la dérive des explications}
+\end{minipage}
+
+\vspace{0.6cm}
+
+{\color{EnsamBlue}\rule{\textwidth}{2pt}}
+
+\end{center}
+
+\vspace{1.2cm}
+
+% ==================================================
+% ENCADREMENT
+% ==================================================
+\begin{center}
+
+{\fontsize{12}{15}\selectfont
+\bfseries\itshape\color{EnsamBlue}
+Encadré par :}\\[0.4cm]
+
+{\fontsize{13}{17}\selectfont
+Pr. EL QADI Abderrahim}
+
+\vspace{1.1cm}
+
+% ==================================================
+% RÉALISÉ PAR
+% ==================================================
+{\fontsize{12}{15}\selectfont
+\bfseries\itshape\color{EnsamBlue}
+Réalisé par :}
+
+\vspace{0.5cm}
+
+\begin{tabular}{cc}
+\fontsize{12}{16}\selectfont\bfseries ABDELLAOUI Hajar \hspace{1.5cm} &
+\fontsize{12}{16}\selectfont\bfseries CHAOUKI Basma
+\end{tabular}
+
+\end{center}
+
+\vfill
+
+% ==================================================
+% ANNÉE UNIVERSITAIRE
+% ==================================================
+\begin{center}
+    {\color{EnsamBlue}\rule{0.55\textwidth}{0.8pt}}\\[0.35cm]
+
+    {\fontsize{12}{15}\selectfont
+    \bfseries\color{gray}
+    Année universitaire 2026 -- 2027}
+\end{center}
+
+\restoregeometry
+\end{titlepage}
+\hypersetup{pageanchor=true}
+
+% ------------------------------------------------------------------ sommaire
+{\hypersetup{linkcolor=black}
+\tableofcontents}
+\clearpage
+
+% =====================================================================
+% CONSIGNES POUR LA RÉDACTION (à supprimer une fois le rapport rempli)
+% - 10 pages maximum AU TOTAL, page de garde et sommaire compris.
+% - Style identique au rapport FinSight : paragraphes denses, chiffres
+%   précis tirés du dépôt (jamais inventés), tableaux booktabs, figures [H]
+%   avec légende explicative, \pct pour les pourcentages, virgule décimale.
+% - Chaque section répond à un critère de la grille : XAI 25 %, MLOps 35 %,
+%   qualité du code 20 %, rapport et démo 20 %.
+% - Figures générées par script dans rapport/figures/ (PNG, 200 dpi) ;
+%   captures d'écran : screen_*.png (fournies par Basma).
+% =====================================================================
+
+% ------------------------------------------------------------------ 1
+\sect{Introduction}
+\subsection{Contexte}
+% Décision de crédit : le client et le régulateur exigent une justification
+% (droit à l'explication, RGPD art. 22, exigences de transparence). Un modèle
+% performant mais opaque n'est pas déployable ; une explication non surveillée
+% peut se dégrader en production sans que la précision ne bouge.
+
+\subsection{Objectif et exigences}
+% Reprendre le sujet : jeu tabulaire (German Credit), SHAP par prédiction,
+% journalisation des explications dans MLflow, explainer stocké avec le modèle,
+% API FastAPI /predict (prédiction + 3 facteurs SHAP), surveillance de la dérive
+% des explications (Evidently / PSI), découverte XAI + GenAI. Livrables :
+% train.py, app.py, monitoring/, tests/, ci.yml, README, rapport.
+
+\subsection{Démarche}
+% Résumer la chaîne en un paragraphe + renvoi à la figure d'architecture.
+
+\subsection{Plan}
+
+\begin{figure}[H]
+\centering\includegraphics[width=\linewidth]{figures/architecture.png}
+\caption{Architecture : de l'entraînement au service expliqué et surveillé.}
+\label{fig:archi}
+\end{figure}
+
+% ------------------------------------------------------------------ 2
+\sect{Données et modèle}
+\subsection{Données et attributs sensibles}
+% German Credit (credit-g, 1000 dossiers, 30 % de défauts), découpage 70/30
+% stratifié, OrdinalEncoder, retrait de personal_status et foreign_worker
+% (AUC CV 0,7836 avec / 0,7831 sans : coût nul).
+\subsection{Protocole et performances}
+% XGBoost, CV stratifiée 5 plis, pas de scale_pos_weight (probabilités
+% calibrées). Tableau : AUC CV, Brier CV, AUC test, Brier test vs référence,
+% ECE. Figure : courbe de fiabilité (et ROC si la place le permet).
+\subsection{Seuil de décision et matrice de coût}
+% FN = 5 x FP -> seuil théorique 1/(1+5) = 0,167, confirmé sur les 800
+% prédictions hors pli. Rappel/précision, coût test 109 vs 149 à 0,5.
+
+% ------------------------------------------------------------------ 3
+\sect{Explicabilité SHAP}
+\subsection{Explication globale}
+% TreeExplainer, échelle log-odds, additivité vérifiée. Figure : importance
+% globale (moyenne |SHAP|) + beeswarm ou dépendance. Interprétation métier
+% des 5 premières variables.
+\subsection{Explications locales : les quatre cas de décision}
+% Tableau des dossiers #0, #1, #2, #4, #22 (issue réelle, p, décision, cas).
+% Figure : waterfall du #2 (vrai positif) et du #22 (faux négatif).
+% Analyse du faux positif #0 et du faux négatif #22 : ce que SHAP révèle
+% des erreurs du modèle.
+\subsection{Persistance de l'explainer}
+% Bug SHAP 0.50/0.51 (TreeExplainer non rechargeable) et incompatibilité
+% SHAP <= 0.49 / XGBoost 3 -> modèle pyfunc unique (modèle + explainer),
+% test xfail qui documente le bug.
+
+% ------------------------------------------------------------------ 4
+\sect{Intégration MLOps}
+\subsection{Suivi et registre MLflow}
+% Ce qui est journalisé (paramètres, métriques, SHAP global, exemples locaux,
+% figures), registre, alias champion, tags de version.
+\subsection{Promotion consciente de l'explicabilité}
+% Règles : additivité bloquante, non-infériorité AUC CV (marge 0,01),
+% Spearman des importances journalisé (alerte < 0,8).
+% Figure : capture MLflow (screen_mlflow.png).
+
+% ------------------------------------------------------------------ 5
+\sect{API et interface de démonstration}
+% /predict (prédiction + top-3 SHAP), validation Pydantic (422), latence p95,
+% /explain/text. Interface Streamlit : formulaire issu du schéma OpenAPI,
+% badges des 4 cas. Figures : 2 captures côte à côte (screen_ui_tp.png,
+% screen_ui_fp.png) + éventuellement Swagger.
+
+% ------------------------------------------------------------------ 6
+\sect{Surveillance de la dérive des explications}
+\subsection{Méthode}
+% PSI sur les entrées ET sur les valeurs SHAP ; largeur minimale de classe
+% delta = 0,1 log-odds pour le PSI-SHAP ; plancher de bruit par bootstrap
+% (p95 pour des lots de n = 200) ; alerte si PSI > max(0,25 ; p95).
+% Evidently en complément.
+\subsection{Résultats sur trois scénarios}
+% Tableau normal / drift_important / drift_unimportant (PSI max entrées,
+% PSI max SHAP, statuts, Evidently, Spearman). Message clé : la dérive
+% d'une variable peu importante est filtrée par le PSI-SHAP (fausse alerte
+% évitée). Effet d'interaction : la dérive de duration déplace les SHAP
+% d'autres variables. Figure : PSI entrées vs SHAP par variable.
+
+% ------------------------------------------------------------------ 7
+\sect{XAI et IA générative}
+% Narrateur llama3.2 (Ollama) qui traduit les 3 facteurs SHAP en texte client ;
+% garde-fou de fidélité (3 facteurs + sens, sinon fallback_fidelity),
+% timeout et repli. Exemple réel de texte (dossier #0). Risques : hallucination,
+% sur-confiance, d'où le contrôle.
+
+% ------------------------------------------------------------------ 8
+\sect{Qualité, reproductibilité et déploiement}
+% Tests (nombre, couverture des thèmes), ruff, CI GitHub Actions (jobs,
+% durée), image Docker multi-étapes autonome. Portabilité : modèles
+% XGBoost différents Windows / Linux -> champion versionné ; chemin Windows
+% absolu dans MLmodel -> corrigé et testé. README en 3 commandes.
+
+% ------------------------------------------------------------------ 9
+\sect{Conclusion}
+\subsection{Résultats clés}
+\subsection{Apports}
+\subsection{Limites principales}
+% Liste à tirets (\begin{itemize}), comme FinSight.
+\subsection{Perspectives}
+% Liste à tirets.
+
+% ------------------------------------------------------------------ références
+\begin{thebibliography}{9}
+\addcontentsline{toc}{section}{Références}
+\setlength{\itemsep}{1pt}
+\bibitem{hofmann1994} H.~Hofmann. \emph{Statlog (German Credit Data)}. UCI Machine Learning
+Repository, 1994.
+\bibitem{chen2016} T.~Chen et C.~Guestrin. XGBoost: A Scalable Tree Boosting System.
+\emph{Proc. 22nd ACM SIGKDD}, 2016, p.~785--794.
+\bibitem{lundberg2017} S.~M.~Lundberg et S.-I.~Lee. A Unified Approach to Interpreting Model
+Predictions. \emph{Advances in Neural Information Processing Systems 30}, 2017.
+\bibitem{lundberg2020} S.~M.~Lundberg et al. From local explanations to global understanding
+with explainable AI for trees. \emph{Nature Machine Intelligence}, 2(1), 2020, p.~56--67.
+\bibitem{zaharia2018} M.~Zaharia et al. Accelerating the Machine Learning Lifecycle with
+MLflow. \emph{IEEE Data Engineering Bulletin}, 41(4), 2018, p.~39--45.
+\bibitem{yurdakul2018} B.~Yurdakul. \emph{Statistical Properties of Population Stability
+Index}. Thèse de doctorat, Western Michigan University, 2018.
+\bibitem{guo2017} C.~Guo, G.~Pleiss, Y.~Sun et K.~Q.~Weinberger. On Calibration of Modern
+Neural Networks. \emph{Proc. 34th ICML}, 2017.
+\end{thebibliography}
+
+\end{document}

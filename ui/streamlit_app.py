@@ -154,7 +154,7 @@ with c3:
         st.markdown("Issue réelle : inconnue (dossier modifié)",
                     help="Un champ a été modifié : ce n'est plus un dossier du jeu de test.")
 if o is not None:
-    st.caption(f"{o.label.capitalize()} ({o.code}, positif = défaut) : {o.meaning}")
+    st.caption(f"Dossier test #{example['id']} — {o.label} ({o.code}, positif = défaut) : {o.meaning}")
 if refused:
     st.error(f"Crédit refusé : {result['probability']:.1%} ≥ seuil {result['threshold']:.1%}.")
 else:

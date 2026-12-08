@@ -1,0 +1,598 @@
+% Rapport - Mini-projet MLOps et Cloud computing : prédiction explicable du risque de défaut de crédit
+% Compilable tel quel sur Overleaf (pdfLaTeX) ou avec Tectonic/XeLaTeX.
+\documentclass[10pt,a4paper]{article}
+\usepackage{iftex}
+\ifPDFTeX
+  \usepackage[utf8]{inputenc}
+  \usepackage[T1]{fontenc}
+  \usepackage{lmodern}
+\else
+  \usepackage{fontspec}
+\fi
+\usepackage[french]{babel}
+\usepackage[a4paper,margin=1.75cm,top=1.6cm,bottom=1.8cm]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{caption}
+\usepackage{float}
+\usepackage[table]{xcolor}
+\usepackage{hyperref}
+
+\definecolor{marine}{HTML}{1F4E79}
+\definecolor{sarcelle}{HTML}{137C78}
+\definecolor{EnsamBlue}{RGB}{21,60,85}
+\hypersetup{colorlinks=true,linkcolor=marine,urlcolor=marine,citecolor=marine,
+  pdftitle={Prédiction explicable du risque de défaut de crédit},pdfauthor={Basma CHAOUKI, Hajar ABDELLAOUI}}
+\captionsetup{font=small,labelfont={bf,color=marine},skip=4pt}
+\setlength{\parskip}{3pt}
+\setlength{\parindent}{0pt}
+\setlength{\textfloatsep}{9pt plus 2pt minus 2pt}
+\setlength{\floatsep}{8pt plus 2pt minus 2pt}
+\setlength{\intextsep}{8pt plus 2pt minus 2pt}
+\renewcommand{\arraystretch}{1.08}
+\newcommand{\pct}{\,\%}
+\newcommand{\sect}[1]{\section{#1}\vspace{-2pt}}
+\addto\captionsfrench{\renewcommand{\contentsname}{Sommaire}}
+\makeatletter
+\renewcommand\subsection{\@startsection{subsection}{2}{\z@}{-1.6ex \@plus -.5ex \@minus -.2ex}{0.6ex}{\normalfont\large\bfseries}}
+\makeatother
+
+\begin{document}
+
+% ------------------------------------------------------------------ garde
+\hypersetup{pageanchor=false}
+\begin{titlepage}
+\thispagestyle{empty}
+\newgeometry{top=2.2cm,bottom=2.2cm,left=2.4cm,right=2.4cm}
+
+% ==================================================
+% LOGOS (fichiers à placer à la racine du projet Overleaf)
+% ==================================================
+\vspace*{-0.5cm}
+\noindent
+\begin{minipage}[c]{0.49\textwidth}
+    \raggedright
+    \includegraphics[height=2.8cm,keepaspectratio]{figures/logo-Ensam-rabat-.png}
+\end{minipage}
+\begin{minipage}[c]{0.49\textwidth}
+    \raggedleft
+    \includegraphics[height=2.8cm,keepaspectratio]{figures/Mohammed_V_Logo.png}
+\end{minipage}
+
+\vspace{1cm}
+
+% ==================================================
+% EN-TÊTE
+% ==================================================
+\begin{center}
+
+{\fontsize{19}{21}\selectfont
+\bfseries PROJET ACADÉMIQUE}\\[0.25cm]
+
+{\fontsize{14}{18}\selectfont
+\color{gray}
+MODULE MLOPS ET CLOUD COMPUTING}\\[0.3cm]
+
+{\fontsize{14}{16}\selectfont
+Filière : Ingénierie Numérique en Data Science
+et Intelligence Artificielle}
+
+\vspace{1cm}
+
+% ==================================================
+% TITRE DU PROJET
+% ==================================================
+{\color{EnsamBlue}\rule{\textwidth}{2pt}}
+
+\vspace{0.6cm}
+
+\begin{minipage}{0.96\textwidth}
+\centering
+{\fontsize{24}{32}\selectfont
+\bfseries\color{EnsamBlue}
+Prédiction explicable du risque de défaut de crédit :
+SHAP, MLflow et surveillance de la dérive des explications}
+\end{minipage}
+
+\vspace{0.6cm}
+
+{\color{EnsamBlue}\rule{\textwidth}{2pt}}
+
+\end{center}
+
+\vspace{1.2cm}
+
+% ==================================================
+% ENCADREMENT
+% ==================================================
+\begin{center}
+
+{\fontsize{12}{15}\selectfont
+\bfseries\itshape\color{EnsamBlue}
+Encadré par :}\\[0.4cm]
+
+{\fontsize{13}{17}\selectfont
+Pr. EL QADI Abderrahim}
+
+\vspace{1.1cm}
+
+% ==================================================
+% RÉALISÉ PAR
+% ==================================================
+{\fontsize{12}{15}\selectfont
+\bfseries\itshape\color{EnsamBlue}
+Réalisé par :}
+
+\vspace{0.5cm}
+
+\begin{tabular}{cc}
+\fontsize{12}{16}\selectfont\bfseries ABDELLAOUI Hajar \hspace{1.5cm} &
+\fontsize{12}{16}\selectfont\bfseries CHAOUKI Basma
+\end{tabular}
+
+\end{center}
+
+\vfill
+
+% ==================================================
+% ANNÉE UNIVERSITAIRE
+% ==================================================
+\begin{center}
+    {\color{EnsamBlue}\rule{0.55\textwidth}{0.8pt}}\\[0.35cm]
+
+    {\fontsize{12}{15}\selectfont
+    \bfseries\color{gray}
+    Année universitaire 2026 -- 2027}
+\end{center}
+
+\restoregeometry
+\end{titlepage}
+\hypersetup{pageanchor=true}
+
+% ------------------------------------------------------------------ sommaire
+{\hypersetup{linkcolor=black}
+\tableofcontents}
+\clearpage
+
+% ------------------------------------------------------------------ 1
+\sect{Introduction}
+\subsection{Contexte}
+Une décision de crédit engage la banque envers le client et le régulateur : le RGPD (art.~22) ouvre un droit
+à une explication des décisions automatisées, et les autorités prudentielles exigent la traçabilité des modèles
+de notation. Un modèle performant mais opaque n'est donc pas déployable. Une explication fournie au déploiement
+ne suffit pas non plus : en production, la population de demandeurs évolue et les raisons d'une décision
+peuvent changer \emph{sans que l'AUC ne bouge}. L'explication devient alors un artefact à versionner, à
+tester et à surveiller, au même titre que le modèle.
+
+\subsection{Objectif et exigences}
+Le sujet demande un système de prédiction du défaut sur données tabulaires (German Credit~\cite{hofmann1994})
+qui couvre les trois piliers de l'XAI : explicabilité \textbf{globale}, explicabilité \textbf{locale} (valeurs
+SHAP~\cite{lundberg2017} par prédiction) et \textbf{surveillance de la dérive des explications}. Chaque version
+du modèle doit consigner ses explications dans MLflow~\cite{zaharia2018} avec l'explainer, l'API FastAPI doit
+renvoyer la prédiction et ses trois facteurs principaux, la dérive est mesurée par PSI et Evidently, et une
+ouverture XAI + IA générative est attendue. Livrables : \texttt{train.py}, \texttt{app.py},
+\texttt{monitoring/}, \texttt{tests/}, \texttt{ci.yml}, \texttt{Dockerfile}, README et ce rapport.
+
+\subsection{Démarche}
+La chaîne (figure~\ref{fig:archi}) part de \texttt{train.py} : XGBoost~\cite{chen2016}, validation croisée,
+seuil de coût, SHAP \texttt{TreeExplainer}~\cite{lundberg2020}, puis journalisation et enregistrement dans
+MLflow d'un \textbf{modèle pyfunc unique qui contient le modèle et son explainer}. L'API sert ce modèle
+(alias \texttt{champion}), journalise chaque prédiction avec ses 18 valeurs SHAP, et le module de monitoring
+compare ces journaux à la distribution de référence consignée à l'entraînement. Une interface Streamlit et un
+narrateur LLM local consomment l'API ; la CI GitHub Actions rejoue l'ensemble à chaque commit.
+
+\subsection{Plan}
+Les sections~2 et~3 traitent du modèle et de ses explications, la section~4 de l'intégration MLflow, la
+section~5 du service, la section~6 de la surveillance, la section~7 du narrateur LLM, la section~8 de la
+qualité et de la reproductibilité ; la section~9 conclut.
+
+\begin{figure}[H]
+\centering\includegraphics[width=\linewidth]{figures/architecture.png}
+\caption{Architecture : de l'entraînement au service expliqué et surveillé. En sarcelle, les composants
+propres à l'explicabilité.}
+\label{fig:archi}
+\end{figure}
+
+% ------------------------------------------------------------------ 2
+\sect{Données et modèle}
+\subsection{Données et attributs sensibles}
+Le jeu \texttt{credit-g} (OpenML) compte 1\,000 dossiers, dont 30\pct{} de défauts, et 20 variables (7
+numériques, 13 catégorielles). Le découpage est stratifié \textbf{60/20/20} (600 entraînement, 200 validation,
+200 test, graine 42). Un \texttt{OrdinalEncoder} (modalités inconnues $\to -1$) produit \textbf{une colonne par
+variable d'origine} : chaque variable reçoit une seule valeur SHAP, ce qui rend le top-3 et le PSI par
+variable directement lisibles. \textbf{Choix responsable} : \texttt{personal\_status} (qui mêle sexe et
+situation familiale) et \texttt{foreign\_worker} sont retirés du modèle, et l'API refuse de les recevoir. Le
+retrait ne coûte rien : sur les mêmes 5 plis, l'AUC CV vaut 0,7831~$\pm$~0,0307 sans eux et
+0,7836~$\pm$~0,0281 avec eux (écart $-0{,}0004$, bien inférieur à l'écart-type), et le Brier s'améliore
+(0,1675 contre 0,1702). Le retrait n'élimine pas les proxys possibles (âge, emploi, logement) : c'est une
+limite discutée en conclusion.
+
+\subsection{Protocole et performances}
+Le pipeline \texttt{encodeur + XGBClassifier} est évalué par validation croisée stratifiée à 5 plis sur les 800
+dossiers d'entraînement et de validation, le test restant réservé. La moyenne CV sert de métrique de
+référence pour la promotion. \textbf{Aucun \texttt{scale\_pos\_weight}} : rééquilibrer les classes fausserait
+les probabilités que l'API renvoie et que le client lit ; le déséquilibre est traité par le seuil. La
+calibration est contrôlée (Brier~\cite{guo2017}, ECE à 10 classes de quantiles, courbe de fiabilité
+journalisée).
+
+\noindent\begin{minipage}[c]{0.40\linewidth}
+\centering\small
+\begin{tabular}{lr}
+\toprule
+Métrique & Valeur \\
+\midrule
+AUC CV (5 plis) & 0,783 $\pm$ 0,031 \\
+Brier CV & 0,168 $\pm$ 0,016 \\
+AUC test & 0,791 \\
+Brier test (référence) & 0,165 (0,210) \\
+ECE test & 0,082 \\
+Log-loss test & 0,511 \\
+Rappel / précision (défaut) & 0,85 / 0,443 \\
+Coût test : 0,167 / 0,5 & 109 / 149 \\
+\bottomrule
+\end{tabular}
+\captionof{table}{Performances du champion v4 (test : 200 dossiers).}
+\label{tab:perf}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.58\linewidth}
+\centering\includegraphics[width=\linewidth]{figures/calibration.png}
+\captionof{figure}{Fiabilité et ROC sur le test ; point sarcelle : seuil retenu.}
+\label{fig:calib}
+\end{minipage}
+
+\subsection{Seuil de décision et matrice de coût}
+La matrice de coût du German Credit pénalise un faux négatif (crédit accordé à un futur défaillant) cinq fois
+plus qu'un faux positif. Le seuil de Bayes est donc $1/(1+5) \approx 0{,}167$. Il est \textbf{confirmé sur les
+800 prédictions hors pli} de la CV plutôt que sur les 200 dossiers de validation, trop bruités : l'optimum
+OOF est 0,16 (coût 425) contre 427 au seuil théorique, soit +0,5\pct{}. La règle écrite
+(\texttt{governance.select\_threshold}) garde la valeur théorique si l'excès reste sous 5\pct{} ; elle est
+journalisée en tag. Le coût OOF serait de 698 au seuil 0,5. Sur le test, le seuil 0,167 donne 51 vrais
+positifs, 64 faux positifs, 9 faux négatifs et 76 vrais négatifs : rappel 0,85, coût 109 contre 149 au seuil
+0,5 (\textminus27\pct{}). En contrepartie, 57,5\pct{} des demandes sont refusées : c'est le prix d'un faux
+négatif cinq fois plus cher.
+
+% ------------------------------------------------------------------ 3
+\sect{Explicabilité SHAP}
+\subsection{Explication globale}
+Les valeurs SHAP sont calculées par \texttt{TreeExplainer}, exact pour les arbres, sur l'échelle des
+log-odds. L'additivité ($\phi_0 + \sum_j \phi_j$ = marge du modèle) est vérifiée à chaque entraînement (erreur
+maximale 5,2$\cdot10^{-6}$, métrique MLflow) et dans les tests (4,5$\cdot10^{-6}$ sur le test, tolérance
+$10^{-4}$). La valeur de base vaut $-0{,}850$ log-odds, soit 30\pct{} : la fréquence de défaut. Cinq variables
+concentrent l'essentiel de l'importance (figure~\ref{fig:global}). Le \textbf{solde du compte courant} domine
+(0,72) : un solde négatif pousse vers le défaut, l'absence de compte courant le réduit fortement. La
+\textbf{durée} (0,53) et le \textbf{montant} (0,44) augmentent le risque quand ils sont élevés. Les
+\textbf{historiques} « critiques » réduisent le risque de façon contre-intuitive : c'est un biais connu du
+German Credit, où ces clients ont déjà été acceptés ailleurs. Enfin, une \textbf{épargne} élevée protège. Le
+nombre de crédits dans la banque (0,03) est la variable la moins utile ; elle servira de témoin en
+section~\ref{sec:monitoring}.
+
+\begin{figure}[!htb]
+\centering\includegraphics[width=0.95\linewidth]{figures/shap_global.png}
+\caption{Explicabilité globale sur le jeu de test : importance |SHAP| moyenne (en sarcelle, les 5 premières
+variables) et distribution des contributions colorées par la valeur codée de la variable.}
+\label{fig:global}
+\end{figure}
+
+\subsection{Explications locales : les quatre cas de décision}
+Cinq dossiers du test couvrent les quatre cases de la matrice de confusion (tableau~\ref{tab:local}). Ce sont
+aussi les exemples pré-remplis de l'interface.
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{rllrlp{9.7cm}}
+\toprule
+\# & Issue réelle & Décision & $p$ & Cas & Top-3 SHAP (log-odds) \\
+\midrule
+0 & bon payeur & refus & 47,8\pct & FP & épargne $\geq$1000 $-0{,}97$ ; autres crédits (banque) $+0{,}56$ ; durée 18 $+0{,}39$ \\
+1 & bon payeur & accord & 5,3\pct & VN & objet voiture d'occasion $-1{,}39$ ; historique critique $-0{,}63$ ; solde 0--200 $+0{,}60$ \\
+2 & défaut & refus & 66,8\pct & VP & solde $<$0 $+0{,}98$ ; durée 24 $+0{,}62$ ; montant 1\,024 $-0{,}26$ \\
+4 & défaut & refus & 34,7\pct & VP & historique critique $-0{,}62$ ; solde 0--200 $+0{,}53$ ; durée 27 $+0{,}45$ \\
+22 & défaut & accord & 4,2\pct & FN & pas de compte courant $-1{,}06$ ; historique critique $-0{,}79$ ; durée 12 $-0{,}42$ \\
+\bottomrule
+\end{tabular}
+\caption{Explications locales des dossiers de démonstration (seuil 0,167).}
+\label{tab:local}
+\end{table}
+
+\begin{figure}[H]
+\centering\includegraphics[width=0.97\linewidth]{figures/shap_local.png}
+\caption{Waterfalls SHAP : de la valeur de base ($-0{,}85$) à la marge du dossier, les sept contributions
+principales puis le cumul des onze autres.}
+\label{fig:local}
+\end{figure}
+
+\textbf{Ce que SHAP révèle des erreurs.} Le faux positif \#0 (47,8\pct) est refusé malgré une épargne
+importante ($-0{,}97$), à cause d'autres crédits bancaires en cours et d'une durée de 18 mois. Le modèle
+pondère donc un endettement parallèle plus lourdement qu'un coussin d'épargne. Avec un seuil aussi bas, ce
+type de refus est attendu. Le faux négatif \#22 (4,2\pct) est plus instructif (figure~\ref{fig:local}). Les
+trois facteurs qui le font accepter sont l'absence de compte courant, un historique « critique » et une durée
+courte. Ce sont précisément les deux régularités du German Credit les plus discutables du point de vue
+causal. SHAP ne corrige pas l'erreur, mais il la rend \emph{auditable} : un analyste voit immédiatement que
+l'accord repose sur des signaux de population et non sur la capacité de remboursement du client.
+
+\subsection{Persistance de l'explainer}
+Le sujet suggère \texttt{mlflow.shap.log\_explainer}. Deux blocages en empêchent l'usage ; les
+scripts qui les reproduisent sont dans \texttt{scripts/checks/}. D'une part, avec shap 0.50 et 0.51, un \texttt{TreeExplainer} sauvegardé ne se
+recharge pas (erreur « Unsupported encoder type found: None »), même sans MLflow. D'autre part,
+shap~$\leq$~0.49 ne sait pas lire les modèles XGBoost~3. \textbf{Décision} : un \textbf{modèle pyfunc unique}
+\texttt{credit-risk} (« models-from-code ») embarque le pipeline, le \texttt{TreeExplainer} (cloudpickle) et
+la configuration (seuil, colonnes). Son \texttt{predict} renvoie probabilité, décision, SHAP complets, base et
+top-3 : modèle et explainer sont \textbf{liés par construction} et ne peuvent pas diverger. L'explainer reste
+aussi journalisé par \texttt{log\_explainer} pour la visibilité. Un test \texttt{xfail(strict=True)} documente
+le bug : il échouera, donc alertera, le jour où SHAP sera corrigé.
+
+% ------------------------------------------------------------------ 4
+\sect{Intégration MLOps}
+\subsection{Suivi et registre MLflow}
+Le backend est SQLite (\texttt{sqlite:///mlflow.db}), sans serveur. Chaque run \texttt{xgb-shap} journalise :
+\begin{itemize}\setlength{\itemsep}{0pt}
+\item les paramètres et les métriques CV, test et OOF ;
+\item 22 métriques SHAP : base, additivité et |SHAP| moyen par variable ;
+\item les artefacts \texttt{shap/} : summary plot, importance CSV, waterfalls des dossiers de risque extrême
+et exemple d'explication locale ;
+\item les courbes de coût et de fiabilité, et la comparaison des attributs sensibles
+(\texttt{responsible\_ai/}) ;
+\item les \textbf{références de monitoring} : entrées et SHAP de l'entraînement, en parquet ;
+\item le modèle pyfunc et, pour la traçabilité, le pipeline sklearn et l'explainer.
+\end{itemize}
+La version enregistrée reçoit l'alias \texttt{champion} et des tags : version, \texttt{run\_id}, seuil et sa
+règle, versions de shap et xgboost, variables exclues, décision de promotion. Ces tags sont vérifiés par
+l'API au démarrage (figure~\ref{fig:mlflow}).
+
+\subsection{Promotion consciente de l'explicabilité}
+\texttt{credit\_xai/governance.py} applique trois règles avant de déplacer l'alias \texttt{champion} :
+\begin{itemize}\setlength{\itemsep}{0pt}
+\item un échec d'additivité SHAP \textbf{bloque} la promotion ; la version est tout de même enregistrée, avec
+sa raison ;
+\item la non-infériorité de l'AUC CV est exigée : candidat $\geq$ champion $-$ 0,01 ;
+\item la corrélation de \textbf{Spearman} entre les classements |SHAP| du candidat et du champion est
+journalisée ; sous 0,8, une alerte non bloquante est émise.
+\end{itemize}
+Un modèle qui gagnerait 0,005 d'AUC en raisonnant tout autrement serait donc signalé. Mesures : 0,990
+entre v2 et v3, 1,0 entre v3 et v4 (même AUC CV, 0,7831). La décision est écrite en tag de version
+(\texttt{promotion}) et en tag du run.
+
+\noindent\begin{minipage}[t]{0.49\linewidth}
+\centering\includegraphics[width=\linewidth,height=12.5cm,keepaspectratio]{figures/screen_mlflow_model.png}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.49\linewidth}
+\centering\includegraphics[width=\linewidth,height=12.5cm,keepaspectratio]{figures/screen_mlflow_run.png}
+\end{minipage}
+\captionof{figure}{MLflow. À gauche, la version 4 de \texttt{credit-risk}, son alias \texttt{champion} et ses
+tags (seuil, règle, versions, variables exclues, promotion). À droite, le run d'entraînement : métriques SHAP
+(base, additivité, importances) et artefact \texttt{shap/shap\_summary.png}.}
+\label{fig:mlflow}
+
+% ------------------------------------------------------------------ 5
+\sect{API et interface de démonstration}
+\textbf{API.} Le pyfunc \texttt{models:/credit-risk@champion} est chargé \textbf{une seule fois} au
+démarrage, puis préchauffé par une prédiction factice. Six contrôles suivent : explainer de type
+\texttt{TreeExplainer}, additivité sur le préchauffage, variables SHAP égales aux entrées, et cohérence du
+\texttt{run\_id}, de la version et du seuil avec le registre. \textbf{Le démarrage est refusé si un contrôle
+échoue} ; le résultat est exposé par \texttt{GET /health} (\texttt{model\_explainer\_match}).
+\texttt{POST /predict} renvoie probabilité, décision, seuil, top-3 (variable, libellé, valeur saisie,
+contribution, sens), base et \textbf{les 18 SHAP}, ce qui rend l'additivité vérifiable par le client. Le
+schéma Pydantic fixe les modalités (\texttt{Literal}), les bornes et \texttt{extra="forbid"} : envoyer
+\texttt{personal\_status} renvoie une erreur 422. Chaque appel est journalisé en JSONL (entrées, sortie, SHAP,
+latence) ; ce journal alimente le monitoring. Latence mesurée sur 300 appels (CPU local) : p50 $\approx$
+105~ms, \textbf{p95 $\approx$ 130~ms}, p99 $\approx$ 170~ms, calcul SHAP compris.
+
+\textbf{Interface.} \texttt{ui/streamlit\_app.py} ne contient \emph{aucune} logique de modèle. Son
+formulaire est généré depuis \texttt{/openapi.json} (listes déroulantes et bornes du schéma), puis elle appelle
+\texttt{/explain/text}. Elle affiche probabilité, seuil, décision, top-3 en barres (rouge : augmente le
+risque ; vert : le diminue) et le texte du narrateur avec sa source. Pour un exemple soumis tel quel, elle
+ajoute l'\textbf{issue réelle} et un badge VP, FP, VN ou FN : vert si la décision est juste, orange pour un
+FP (coût 1), rouge pour un FN (coût 5). Dès qu'un champ est modifié, l'issue devient « inconnue ».
+
+\noindent\begin{minipage}[t]{0.49\linewidth}
+\centering\includegraphics[width=\linewidth,height=8.6cm,keepaspectratio]{figures/screen_ui_tp.png}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.49\linewidth}
+\centering\includegraphics[width=\linewidth,height=8.6cm,keepaspectratio]{figures/screen_swagger.png}
+\end{minipage}
+\captionof{figure}{À gauche, interface Streamlit sur le dossier \#2 (vrai positif) : texte du LLM rejeté
+par le contrôle de fidélité, remplacé par le texte de secours. À droite, réponse 200 de \texttt{/predict} dans
+Swagger.}
+\label{fig:ui}
+
+% ------------------------------------------------------------------ 6
+\sect{Surveillance de la dérive des explications}
+\label{sec:monitoring}
+\subsection{Méthode}
+La référence est formée des entrées et des SHAP de l'entraînement, consignés dans le run du champion. Pour
+chaque lot de production (journal JSONL), on calcule un PSI~\cite{yurdakul2018} par variable, \textbf{sur les
+entrées et sur les valeurs SHAP} : déciles de la référence pour les numériques, fréquences par modalité pour
+les catégorielles, $\varepsilon = 10^{-6}$. On calcule aussi le Spearman des importances |SHAP|. Deux choix
+de conception rendent le PSI-SHAP exploitable :
+\begin{itemize}\setlength{\itemsep}{0pt}
+\item \textbf{Largeur minimale $\delta$ = 0,1 log-odds} (environ 2 points de probabilité). Le PSI ignore
+l'échelle : une variable presque inutile, dont les SHAP oscillent autour de $\pm$0,03, change de décile dès que
+son entrée bouge. Pour \texttt{existing\_credits}, le PSI-SHAP brut atteint 0,37, une fausse alerte. Les bornes
+plus proches que $\delta$ sont regroupées, si bien que seuls les changements de contribution significatifs
+comptent. Le PSI brut reste journalisé.
+\item \textbf{Plancher de bruit par bootstrap.} On tire 500 lots de même taille dans la référence et on garde
+le 95\textsuperscript{e} centile du PSI maximal. Une alerte n'est émise que si PSI $>$ max(0,25 ; p95). Pour
+$n = 200$, p95 vaut 0,185 sur les entrées et 0,103 sur les SHAP (médianes 0,088 et 0,062), donc le seuil reste
+0,25. Pour des lots d'une trentaine de dossiers, il monte au-dessus de 0,25 (testé).
+\end{itemize}
+Chaque analyse est un run MLflow \texttt{monitoring-v4} (expérience \texttt{credit-risk-monitoring}). Ses
+métriques sont rattachées au LoggedModel et ses tags \texttt{last\_monitoring\_*} posés sur la version
+surveillée. Evidently (DataDriftPreset, méthode PSI) produit en complément un rapport HTML sur 36 colonnes
+(18 entrées + 18 \texttt{shap\_*}).
+
+\subsection{Résultats sur trois scénarios}
+Trois lots de 200 dossiers du test passent par l'API : le lot tel quel, \texttt{duration} + 12 mois (la
+2\textsuperscript{e} variable par importance), et 70\pct{} des dossiers portés à au moins 3 crédits
+(\texttt{existing\_credits}, la dernière).
+
+\begin{table}[H]
+\centering\small
+\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{lcccccc}
+\toprule
+Scénario & \begin{tabular}[b]{@{}c@{}}PSI entrée\\max\end{tabular} &
+\begin{tabular}[b]{@{}c@{}}PSI SHAP\\max ($\delta$)\end{tabular} &
+\begin{tabular}[b]{@{}c@{}}PSI SHAP\\brut max\end{tabular} & Spearman & Evidently &
+\begin{tabular}[b]{@{}c@{}}Statut\\entrées / SHAP\end{tabular} \\
+\midrule
+Normal & 0,087 (\texttt{purpose}) & 0,081 & 0,086 & 0,998 & 0/36 & stable / stable \\
+\texttt{duration} + 12 & 4,96 (\texttt{duration}) & 4,00 & 4,01 & 0,992 & 5/36 & dérive / dérive \\
+\texttt{existing\_credits} $\geq$ 3 & 0,91 (\texttt{existing\_credits}) & 0,071 & 0,368 & 0,996 & 2/36 & dérive / \textbf{stable} \\
+\bottomrule
+\end{tabular}
+\caption{Dérive des entrées et des explications (seuil d'alerte 0,25, plancher p95 inclus).}
+\label{tab:drift}
+\end{table}
+
+\begin{figure}[H]
+\centering\includegraphics[width=0.94\linewidth]{figures/psi_scenarios.png}
+\caption{PSI par variable, échelle logarithmique : entrée, SHAP à largeur $\delta$ et SHAP brut (tirets
+sarcelle).}
+\label{fig:psi}
+\end{figure}
+
+Le lot normal est stable partout. Le décalage de \texttt{duration} est détecté sur l'entrée comme sur les
+explications, et l'ordre des importances bouge à peine (Spearman 0,992) : c'est \emph{l'amplitude} des
+contributions qui dérive, pas leur rang. \textbf{Effet d'interaction} : les SHAP de \texttt{savings\_status}
+(0,45), \texttt{installment\_commitment} (0,30) et \texttt{checking\_status} (0,30) dérivent aussi, alors que
+ces entrées sont inchangées. Les arbres redistribuent les contributions, ce qu'une surveillance des seules
+entrées ne voit pas. Inversement, la dérive forte d'\texttt{existing\_credits} (PSI 0,91) ne modifie pas le
+raisonnement du modèle. Le PSI-SHAP à largeur $\delta$ la classe stable (0,071) ; le PSI brut (0,37) et
+Evidently, qui signale \texttt{shap\_existing\_credits}, auraient déclenché une fausse alerte. Le statut global
+reste « dérive », par les entrées : l'information n'est pas perdue, elle est qualifiée.
+
+% ------------------------------------------------------------------ 7
+\sect{XAI et IA générative}
+\texttt{POST /explain/text} confie au LLM local \textbf{llama3.2 (Ollama)} une reformulation du top-3 en
+deux phrases destinées au client. Le LLM ne reçoit que la décision, la probabilité, le seuil, les libellés
+et le sens des trois facteurs, \emph{sans} contributions chiffrées : avec elles, il recopiait les log-odds.
+Trois garde-fous encadrent la génération :
+\begin{itemize}\setlength{\itemsep}{0pt}
+\item un délai maximal (\texttt{LLM\_TIMEOUT\_S}, 8~s par défaut, 60~s pour la démo) ;
+\item un \textbf{texte de secours déterministe} construit sur un gabarit, utilisé si Ollama est absent, en
+erreur, trop lent, ou si sa réponse est vide ou trop longue ;
+\item un \textbf{contrôle de fidélité} (\texttt{credit\_xai/fidelity.py}) : les trois variables doivent être
+citées (libellé, synonyme ou modalité) avec le bon sens. Sinon le texte est remplacé par le secours, avec
+\texttt{source = "fallback\_fidelity"}.
+\end{itemize}
+Le taux de fidélité est exposé dans \texttt{/health}. Lors des captures de ce rapport, 6 générations ont été
+produites (11 à 30~s chacune sur CPU) et 2 seulement ont passé le contrôle (taux 0,33). Pour le dossier \#2,
+les 3 tentatives ont été rejetées, comme lors d'une session antérieure : le troisième facteur, un montant qui
+\emph{diminue} le risque d'un dossier refusé, va contre le récit du refus, et le LLM l'omet ou en inverse le
+sens. La figure~\ref{fig:ui} montre donc honnêtement le texte de secours. Pour le dossier \#0, le texte
+accepté est le suivant : « Votre demande de crédit est refusée en raison d'un risque de défaut estimé à 48~\%.
+Les facteurs qui ont le plus pesé sur cette décision sont votre épargne importante, qui diminue le risque, et
+les autres crédits en cours, qui augmentent le risque, ainsi que la durée du crédit […] ». Le contrôle a
+aussi des limites : pour le \#22, il valide « votre solde du compte courant […] contribue à réduire le
+risque », alors que la modalité est l'\emph{absence} de compte. Le sens est juste, la formulation est
+trompeuse. \textbf{Leçon} : un LLM de 3~milliards de paramètres reformule bien mais n'est pas fiable seul ;
+le contrôle automatique transforme une hallucination en repli traçable, au lieu d'une explication fausse
+présentée au client.
+
+\noindent\begin{minipage}[t]{0.49\linewidth}
+\centering\includegraphics[width=\linewidth,height=8.4cm,keepaspectratio]{figures/screen_ui_fp.png}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.49\linewidth}
+\centering\includegraphics[width=\linewidth,height=8.4cm,keepaspectratio]{figures/screen_ui_fn.png}
+\end{minipage}
+\captionof{figure}{Dossiers \#0 (faux positif, badge orange) et \#22 (faux négatif, badge rouge) : textes du
+LLM acceptés par le contrôle de fidélité (\texttt{source = llm}).}
+\label{fig:uierr}
+
+% ------------------------------------------------------------------ 8
+\sect{Qualité, reproductibilité et déploiement}
+\textbf{Tests et CI.} 86 tests pytest répartis en 7 modules (85 réussis, 1 \texttt{xfail} attendu). Ils
+couvrent :
+\begin{itemize}\setlength{\itemsep}{0pt}
+\item l'additivité SHAP et l'égalité des SHAP embarqués avec un \texttt{TreeExplainer} recréé ;
+\item un top-3 trié et stable ;
+\item un PSI proche de 0 sans dérive et supérieur à 0,25 avec dérive, ainsi que le plancher de bruit ;
+\item la gouvernance de promotion, le schéma de l'API (dont la 422) et le contrôle de fidélité ;
+\item la portabilité de l'export ;
+\item un parcours Streamlit de bout en bout contre une vraie API.
+\end{itemize}
+Le workflow GitHub Actions enchaîne ruff, \texttt{train.py}, les invariants d'entraînement (AUC CV
+$\geq$~0,75, additivité, promotion tracée), pytest, \texttt{validate\_explanations.py} (sortie non nulle en
+cas d'échec, tableau dans le résumé du job) et le monitoring complet, dont les rapports sont publiés en
+artefacts. Un second job construit l'image Docker et teste le conteneur : \texttt{/health},
+\texttt{/predict}, \texttt{/explain/text} et la 422. Durées du dernier run : 2~min~48~s et 31~s. La CI
+n'utilise que le texte de secours, le LLM étant simulé.
+
+\textbf{Portabilité Windows / Linux.} Deux constats en CI. D'abord, \textbf{à données, graine et versions
+identiques, XGBoost n'entraîne pas le même modèle sous Windows et sous Linux}. L'AUC est proche, mais les
+importances SHAP sont réordonnées et une vraie dérive SHAP apparaît sur \texttt{existing\_credits} (PSI-$\delta$
+0,44) sous Linux seulement. La cause probable est l'échantillonnage (\texttt{subsample},
+\texttt{colsample\_bytree}) via la bibliothèque standard C++, qui diffère entre MSVC et libstdc++. Un même
+pipeline peut donc produire des explications différentes selon la machine : c'est un argument pour
+\textbf{versionner l'artefact servi plutôt que le reconstruire}. Le champion v4 est donc figé dans
+\texttt{models/champion/} (environ 1,3~Mo : pyfunc, \texttt{registry\_info.json}, références de monitoring),
+et les tests, la validation et la démo l'utilisent. Ensuite, MLflow 3.18 écrit dans \texttt{MLmodel} le chemin
+\emph{absolu} Windows du code du modèle, introuvable sous Linux. L'export ne garde que le nom du fichier, ce
+que vérifie un test dédié.
+
+\textbf{Déploiement.} Le \texttt{Dockerfile} est multi-étapes : l'étape \emph{build} entraîne puis exporte
+le modèle ; l'étape \emph{api} n'embarque que \texttt{mlflow-skinny}, \texttt{xgboost-cpu}, le code et le
+modèle exporté (environ 1,2~Mo). L'image tourne sous un utilisateur non-root, avec \texttt{HEALTHCHECK}, et
+démarre \textbf{sans base MLflow}, avec les mêmes 6 contrôles. Le README décrit un démarrage en 3 commandes,
+avec ou sans Docker.
+
+% ------------------------------------------------------------------ 9
+\sect{Conclusion}
+\subsection{Résultats clés}
+Le champion v4 atteint une AUC CV de 0,783 et une AUC test de 0,791. Il est bien calibré (Brier 0,165 contre
+0,210, ECE 0,082). Au seuil de coût 0,167, il rattrape 85\pct{} des défauts et réduit le coût de 27\pct{}
+par rapport au seuil 0,5. L'additivité SHAP est vérifiée à $5\cdot10^{-6}$ près. L'API répond en 130~ms au
+p95 avec les 18 SHAP. Le PSI-SHAP détecte la dérive importante (4,00) et classe stable la dérive sans effet
+sur les explications (0,071 contre 0,368 en brut).
+
+\subsection{Apports}
+L'explication est traitée comme un artefact MLOps à part entière. Elle est \textbf{liée} au modèle (pyfunc
+unique, contrôles au démarrage), \textbf{gouvernée} (promotion conditionnée à l'additivité, Spearman des
+importances), \textbf{surveillée} (PSI-SHAP calibré par $\delta$ et par un plancher de bruit) et
+\textbf{reproductible} (champion versionné, portable entre systèmes).
+
+\subsection{Limites principales}
+\begin{itemize}\setlength{\itemsep}{0pt}
+\item Jeu de 1\,000 dossiers datant de 1994 : les intervalles CV ($\pm$0,03 d'AUC) sont larges et certaines
+régularités (historique « critique » protecteur) ne sont pas causales.
+\item Le retrait des attributs sensibles n'exclut pas les proxys ; aucune mesure d'équité par groupe n'a été
+réalisée.
+\item SHAP explique le modèle, pas le monde : les contributions de variables corrélées se partagent
+arbitrairement.
+\item Dérives simulées et non observées ; seuils $\delta$ et 0,25 fixés par jugement d'expert.
+\item Narrateur lent sur CPU (11 à 30~s) et peu fidèle (taux 0,33 sur nos captures) ; le contrôle vérifie les
+mentions et le sens, pas la justesse de la formulation.
+\end{itemize}
+
+\subsection{Perspectives}
+\begin{itemize}\setlength{\itemsep}{0pt}
+\item Audit d'équité (parité démographique et égalité des chances sur l'âge) et recherche de proxys.
+\item Explications contrefactuelles (« quel changement ferait accepter le dossier ? »), plus actionnables
+pour le client.
+\item Monitoring planifié sur fenêtres glissantes et alerte déclenchant un réentraînement candidat.
+\item Narrateur plus grand ou contraint (génération guidée par gabarit), et évaluation humaine des textes.
+\item Déploiement cloud de l'image et registre MLflow partagé.
+\end{itemize}
+
+% ------------------------------------------------------------------ références
+\begin{thebibliography}{9}
+\addcontentsline{toc}{section}{Références}
+\setlength{\itemsep}{1pt}
+\bibitem{hofmann1994} H.~Hofmann. \emph{Statlog (German Credit Data)}. UCI Machine Learning
+Repository, 1994.
+\bibitem{chen2016} T.~Chen et C.~Guestrin. XGBoost: A Scalable Tree Boosting System.
+\emph{Proc. 22nd ACM SIGKDD}, 2016, p.~785--794.
+\bibitem{lundberg2017} S.~M.~Lundberg et S.-I.~Lee. A Unified Approach to Interpreting Model
+Predictions. \emph{Advances in Neural Information Processing Systems 30}, 2017.
+\bibitem{lundberg2020} S.~M.~Lundberg et al. From local explanations to global understanding
+with explainable AI for trees. \emph{Nature Machine Intelligence}, 2(1), 2020, p.~56--67.
+\bibitem{zaharia2018} M.~Zaharia et al. Accelerating the Machine Learning Lifecycle with
+MLflow. \emph{IEEE Data Engineering Bulletin}, 41(4), 2018, p.~39--45.
+\bibitem{yurdakul2018} B.~Yurdakul. \emph{Statistical Properties of Population Stability
+Index}. Thèse de doctorat, Western Michigan University, 2018.
+\bibitem{guo2017} C.~Guo, G.~Pleiss, Y.~Sun et K.~Q.~Weinberger. On Calibration of Modern
+Neural Networks. \emph{Proc. 34th ICML}, 2017.
+\end{thebibliography}
+
+\end{document}

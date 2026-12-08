@@ -306,3 +306,16 @@ notebooks/, report/         # EDA/SHAP, rapport + captures
   (sans effet) que pyarrow/matplotlib/skops du modèle manquent.
 - README : démarrage en 3 commandes avec/sans Docker, diagramme mermaid, exemples JSON, captures `docs/`
   (Swagger par Edge headless, SHAP summary tiré des artefacts MLflow, heatmap PSI).
+
+### Rapport (`rapport/`)
+- `rapport/main.tex` (préambule et page de garde = `rapport_template.tex`, à garder identiques), compilé par
+  **Tectonic** (`C:\Users\PC\tools\tectonic\tectonic.exe main.tex` depuis `rapport/`) → `main.pdf` **versionné**
+  (exception `!rapport/main.pdf` à `*.pdf`) ; 10 pages max, garde et sommaire compris (actuellement 10).
+- Figures : `scripts/report_figures.py` (champion versionné, marine #1F4E79 / sarcelle #137C78, 200 dpi) →
+  5 PNG + `chiffres.json` (source de tous les chiffres du rapport). Captures : `scripts/capture_screens.py`
+  (Playwright Chromium, 1440×900, échelle 2 ; API + Streamlit + `mlflow ui`, `--only` pour en refaire une) →
+  `screen_*.png` + `captures.json` (tentatives LLM). Dépendances : `requirements-report.txt` (hors CI/Docker).
+- Constat (08/12/2026) : le texte LLM du dossier #2 est rejeté par le contrôle de fidélité à chaque essai
+  (6/6 sur deux sessions : le 3ᵉ facteur, un montant qui diminue le risque d'un refus, est omis ou inversé) →
+  la capture montre `fallback_fidelity`. Session de capture : 2 textes fidèles sur 6 (taux 0,33).
+- ⚠ Git Bash : les heredocs vers python cassent les `\` / `\n` des littéraux → passer par un fichier ou l'outil Edit.

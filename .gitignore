@@ -25,3 +25,15 @@ Thumbs.db
 
 # Sujet du mini-projet (document de l’enseignant, non redistribué)
 *.pdf
+!rapport/main.pdf
+
+# Rapport LaTeX : rapport de référence et fichiers auxiliaires non versionnés
+rapport/ref/
+rapport/*.aux
+rapport/*.log
+rapport/*.out
+rapport/*.toc
+rapport/*.synctex.gz
+rapport/*.fls
+rapport/*.fdb_latexmk
+rapport/*.xdv
